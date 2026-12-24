@@ -27,10 +27,13 @@ def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     apply_theme(app, "dark")
     if "--current" in sys.argv:
-        # 截图用：把对话框里显示的“当前版本”改成指定值，方便演示升级过程
+        # 截图用：把“当前版本”改成指定值，方便演示升级过程（也会影响是否选增量补丁）
         current = sys.argv[sys.argv.index("--current") + 1]
         import app.ui.update_dialog as dialog_module
+        from app.update import updater as updater_module
+
         dialog_module.VERSION = current
+        updater_module.VERSION = current
     services = Services()
     settings = dict(DEFAULT_SETTINGS)
     info = check_update(settings)

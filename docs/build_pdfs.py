@@ -20,13 +20,13 @@ SHOTS = DOCS / "screenshots"
 
 COVER = """
 <h1 style="font-size:30pt; color:#1D4ED8;">{title}</h1>
-<p style="font-size:13pt; color:#334155;">MultiRegionDownloader v1.1.1</p>
+<p style="font-size:13pt; color:#334155;">MultiRegionDownloader v1.2.0</p>
 <p style="font-size:11pt; color:#475569;">
 真实公网出口 IP · 独立代理绑定 · Windows / Android 安装测试 · 可追溯统计
 </p>
 <hr>
 <p style="font-size:10.5pt; color:#475569;">
-文档版本：v1.1.1　生成日期：2026-12-24<br>
+文档版本：v1.2.0　生成日期：2026-12-24<br>
 适用系统：Windows 11 64 位<br>
 说明：本文档中的测试结论均来自实际运行；受外部资源限制的项已明确标注。
 </p>
@@ -155,9 +155,9 @@ def main() -> int:
         ("打包版强制关闭后重开：9 任务 / 9 历史恢复", SHOTS / "exe_reopen.png"),
         ("单文件 EXE 首启：全新库 0 节点 / 0 任务", SHOTS / "single_first_run.png"),
         ("v1.1 打包版启动：手机屏幕窗口自动弹出（iQOO 12）", SHOTS / "v111_exe.png"),
-        ("更新对话框：新版本说明、安装包大小、稍后 / 立即更新", SHOTS / "update_dialog.png"),
-        ("更新下载完成：进度条 100%、校验通过、等待确认重启", SHOTS / "update_progress.png"),
-        ("打包版 v1.1.0 启动后自动发现 v1.1.1 并弹出更新窗口", SHOTS / "e2e_update_prompt.png"),
+        ("更新对话框：v1.2.0 增量补丁 4.3 MB，多通道择优 + 分段并发", SHOTS / "update_dialog.png"),
+        ("更新下载中：进度、实时速率与剩余时间", SHOTS / "update_progress.png"),
+        ("打包版启动后自动发现新版本并弹出更新窗口", SHOTS / "e2e_update_prompt.png"),
     ]
     build(DOCS / "TEST_REPORT.md", "测试报告", "测试证据截图",
           ROOT / "测试报告.pdf", shots[:8] + exe_shots)
