@@ -109,8 +109,8 @@ build.bat
 发布新版本（把 onedir 打成 Release 资产并上传）：
 
 ```bat
-.venv\Scripts\python.exe tools\package_release.py 1.1.0
-.venv\Scripts\python.exe tools\publish_release.py 1.1.0 "更新说明"
+.venv\Scripts\python.exe tools\package_release.py 1.1.2
+.venv\Scripts\python.exe tools\publish_release.py 1.1.2 "更新说明"
 ```
 
 `package_release.py` 在 `release\` 下生成 `MultiRegionDownloader_v<版本>.zip`（含 exe 与 `_internal`，供自动更新使用）与 `MultiRegionDownloader_Source_v<版本>.zip`；`publish_release.py` 用 GitHub 令牌创建/更新 Release 并上传这两个包。

@@ -155,6 +155,8 @@ def main() -> int:
         ("单文件 EXE 首启：全新库 0 节点 / 0 任务", SHOTS / "single_first_run.png"),
         ("v1.1 打包版启动：手机屏幕窗口自动弹出（iQOO 12）", SHOTS / "v111_exe.png"),
         ("更新对话框：新版本说明、安装包大小、稍后 / 立即更新", SHOTS / "update_dialog.png"),
+        ("更新下载完成：进度条 100%、校验通过、等待确认重启", SHOTS / "update_progress.png"),
+        ("打包版 v1.1.0 启动后自动发现 v1.1.1 并弹出更新窗口", SHOTS / "e2e_update_prompt.png"),
     ]
     build(DOCS / "TEST_REPORT.md", "测试报告", "测试证据截图",
           ROOT / "测试报告.pdf", shots[:8] + exe_shots)
