@@ -143,6 +143,7 @@ def main() -> int:
         ("手机屏幕：左侧设备信息、右侧手机桌面，每次打开随机一台机型", SHOTS / "phone_home.png"),
         ("手机屏幕「关于手机」：17 项机型与硬件参数", SHOTS / "phone_settings.png"),
         ("换一台设备：机型、壁纸与硬件参数一起变化", SHOTS / "phone_roll.png"),
+        ("软件设置：启动时打开手机屏幕、软件更新分组与检查更新", SHOTS / "v2_12_settings_update.png"),
     ]
 
     build(DOCS / "USER_GUIDE.md", "使用说明", "界面与操作示例", ROOT / "使用说明.pdf", shots)
