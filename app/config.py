@@ -11,7 +11,7 @@ from pathlib import Path
 
 APP_NAME = "多地区下载与安装测试平台"
 APP_NAME_EN = "MultiRegionDownloader"
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 ORG = "MultiRegionDownloader"
 
 PROTOCOLS = ("http", "https", "socks5")
@@ -138,6 +138,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "update_owner": "NotSeeChangAn",
     "update_repo": "MultiRegionDownloader",
     "update_proxy": "",
+    "update_threads": "6",          # 分段并发数（单连接被限速，多段能显著提速）
+    "update_mirror": "1",           # 直连时是否尝试国内镜像
     "update_last_check": "",
     "update_skipped_version": "",
     "update_token": "",

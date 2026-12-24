@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import http.server
+import shutil
 import socketserver
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -47,11 +49,29 @@ class _ServicesStub:
         pass
 
 
-def _serve(directory: Path) -> tuple[socketserver.TCPServer, int]:
-    handler = lambda *a, **kw: http.server.SimpleHTTPRequestHandler(  # noqa: E731
-        *a, directory=str(directory), **kw
-    )
-    httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+def _serve(directory: Path, rate_mbps: float = 0.0) -> tuple[socketserver.TCPServer, int]:
+    """本地静态服务；rate_mbps>0 时按该速率发送，用来截“下载中”的画面。"""
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, directory=str(directory), **kwargs)
+
+        def copyfile(self, source, outputfile) -> None:
+            if rate_mbps <= 0:
+                return super().copyfile(source, outputfile)
+            chunk = int(rate_mbps * 1048576 / 8 / 20)  # 20 次/秒
+            while True:
+                data = source.read(chunk)
+                if not data:
+                    break
+                outputfile.write(data)
+                time.sleep(0.05)
+
+        def log_message(self, *args) -> None:  # 少刷点日志
+            pass
+
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+    httpd.allow_reuse_address = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, httpd.server_address[1]
 
@@ -64,23 +84,38 @@ def _pump(app: QApplication, seconds: float) -> None:
 
 
 def main() -> int:
-    package = (Path(sys.argv[1]).resolve() if len(sys.argv) > 1
+    argv = [item for item in sys.argv[1:] if not item.startswith("--")]
+    new_version = "1.2.0"
+    old_version = "1.1.2"
+    for item in sys.argv[1:]:
+        if item.startswith("--version="):
+            new_version = item.split("=", 1)[1]
+        elif item.startswith("--current="):
+            old_version = item.split("=", 1)[1]
+    package = (Path(argv[0]).resolve() if argv
                else ROOT / "release" / f"MultiRegionDownloader_v{VERSION}.zip")
     if not package.exists():
         print(f"找不到安装包：{package}")
         return 1
 
-    httpd, port = _serve(package.parent)
+    # 清掉上次留下的临时文件，否则下载会直接命中已完成的包、看不到进度
+    leftover = Path(tempfile.gettempdir()) / "MultiRegionDownloader_update" / new_version
+    if leftover.exists():
+        shutil.rmtree(leftover, ignore_errors=True)
+
+    httpd, port = _serve(package.parent, rate_mbps=5.0)
     info = ReleaseInfo(
-        version="9.9.9",
-        tag="v9.9.9",
-        notes="本地联调用更新说明：验证对话框的下载进度与确认流程。",
+        version=new_version,
+        tag=f"v{new_version}",
+        notes="更新下载提速：多通道实测择优 + 分段并发；新增增量补丁更新，升级只下改动的文件。",
         page_url="https://example.com/releases",
         asset_name=package.name,
         asset_url=f"http://127.0.0.1:{port}/{package.name}",
         asset_size=package.stat().st_size,
         asset_digest=f"sha256:{sha256_of(package)}",
     )
+    # 截图上「当前版本」用真实的上一版版本号，别出现测试用的假版本
+    dialog_module.VERSION = old_version
     print(f"本地源：{info.asset_url}  {info.asset_size} 字节", flush=True)
 
     app = QApplication.instance() or QApplication(sys.argv)
@@ -118,6 +153,7 @@ def main() -> int:
     print("已点击「立即更新」，开始下载…", flush=True)
 
     shots = []
+    saved = {"mid": False}
     start = time.time()
     while time.time() - start < 300:
         app.processEvents()
@@ -126,11 +162,17 @@ def main() -> int:
         if value > 0 and not shots:
             shots.append(value)
             print(f"  进度已走动：{value / 10:.0f}%  {text}", flush=True)
+        if value >= 560 and not saved["mid"]:
+            # 截“下载中”的画面，能同时看到进度、速度与剩余时间
+            saved["mid"] = True
+            dialog.grab().save(str(OUT))
+            print(f"  已截取下载中画面：{value / 10:.0f}%  {text}", flush=True)
         if "已就绪" in text or "更新失败" in text:
             break
         time.sleep(0.03)
 
-    dialog.grab().save(str(OUT))
+    if not saved["mid"]:
+        dialog.grab().save(str(OUT))
     _pump(app, 0.3)
     print(f"最终状态：{dialog.status.text()}", flush=True)
     print(f"进度：{dialog.bar.value() / 10:.0f}%  确认框次数：{answered['no']}", flush=True)

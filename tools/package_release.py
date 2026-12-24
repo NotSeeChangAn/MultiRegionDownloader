@@ -76,6 +76,53 @@ def build_source_zip(version: str) -> Path:
     return target
 
 
+def build_patch_zip(version: str, from_version: str) -> Path | None:
+    """生成“从 from_version 升级”的增量包：只装与旧版不同的文件。
+
+    旧版以 release 目录里的上一版安装包为准，找不到就跳过（仍可用完整包更新）。
+    """
+    import json
+    import tempfile
+
+    old_zip = RELEASE_DIR / f"MultiRegionDownloader_v{from_version}.zip"
+    if not old_zip.exists():
+        print(f"[增量包] 跳过：没有找到上一版安装包 {old_zip.name}")
+        return None
+
+    new_files = [p for p in DIST_APP.rglob("*")
+                 if p.is_file() and not (set(p.relative_to(DIST_APP).parts) & SKIP_PARTS)]
+    new_rel = {p.relative_to(DIST_APP).as_posix(): p for p in new_files}
+
+    old_digest: dict[str, str] = {}
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(old_zip) as archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            rel = Path(info.filename).as_posix()
+            if set(Path(rel).parts) & SKIP_PARTS:
+                continue
+            old_digest[rel] = hashlib.sha256(archive.read(info.filename)).hexdigest()
+
+    changed: dict[str, dict] = {}
+    for rel, path in new_rel.items():
+        digest = sha256_of(path)
+        if old_digest.get(rel) == digest:
+            continue
+        changed[rel] = {"size": path.stat().st_size, "sha256": digest}
+    deleted = sorted(set(old_digest) - set(new_rel))
+
+    target = RELEASE_DIR / f"MultiRegionDownloader_Patch_v{version}_from_{from_version}.zip"
+    manifest = {"from": from_version, "to": version, "files": changed, "deleted": deleted}
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for rel in changed:
+            archive.write(new_rel[rel], rel)
+        archive.writestr("patch.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+    total = sum(item["size"] for item in changed.values())
+    print(f"[增量包] {target.name}  {target.stat().st_size / 1048576:.1f} MB"
+          f"（{len(changed)} 个文件，解开 {total / 1048576:.1f} MB，删除 {len(deleted)} 个）")
+    return target
+
+
 def clean_old(version: str, keep: set[Path]) -> None:
     for item in RELEASE_DIR.glob("*"):
         if item.is_file() and item not in keep:
@@ -86,20 +133,34 @@ def clean_old(version: str, keep: set[Path]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("version", nargs="?", default=VERSION)
+    parser.add_argument("--from", dest="from_version", default="",
+                        help="为哪个旧版本生成增量包，默认自动取 release 里最新的旧版")
     args = parser.parse_args()
     version = args.version.lstrip("v")
 
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
+    from_version = args.from_version.lstrip("v")
+    if not from_version:
+        olds = sorted(
+            (p for p in RELEASE_DIR.glob("MultiRegionDownloader_v*.zip")
+             if p.stem.rsplit("_v", 1)[-1] != version),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        from_version = olds[0].stem.rsplit("_v", 1)[-1] if olds else ""
+
     app_zip = build_app_zip(version)
     src_zip = build_source_zip(version)
+    patch_zip = build_patch_zip(version, from_version) if from_version else None
 
-    lines = [f"{sha256_of(app_zip)}  {app_zip.name}", f"{sha256_of(src_zip)}  {src_zip.name}"]
+    built = [app_zip, src_zip] + ([patch_zip] if patch_zip else [])
+    lines = [f"{sha256_of(item)}  {item.name}" for item in built]
     sums = RELEASE_DIR / "SHA256SUMS.txt"
     sums.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"[清单] {sums.name}")
     for line in lines:
         print("  " + line)
-    clean_old(version, {app_zip, src_zip, sums})
+    clean_old(version, set(built) | {sums})
     return 0
 
 

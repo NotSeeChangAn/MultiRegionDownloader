@@ -40,8 +40,9 @@ def _install_excepthook() -> None:
 
 
 def main() -> int:
-    # 更新进程：由新版本 exe 带着 --apply-update 启动，替换文件后重新拉起正式程序
-    if "--apply-update" in sys.argv:
+    # 更新进程：由新版本 exe 带着 --apply-update / --apply-patch 启动，
+    # 替换文件后重新拉起正式程序
+    if "--apply-update" in sys.argv or "--apply-patch" in sys.argv:
         from app.update import run_apply_from_argv
 
         return run_apply_from_argv(sys.argv)

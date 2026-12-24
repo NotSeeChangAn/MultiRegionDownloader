@@ -155,6 +155,23 @@ class SettingsPage(QWidget):
         self.auto_update_check = QCheckBox("启动时自动检查更新")
         self.auto_update_check.setChecked(self.repo.get_bool("auto_check_update", True))
         u.addWidget(self.auto_update_check)
+
+        uform = QFormLayout()
+        uform.setContentsMargins(0, 0, 0, 0)
+        self.update_threads_spin = self._spin(1, 8, self.repo.get_int("update_threads", 6), " 线程")
+        self.update_threads_spin.setToolTip(
+            "GitHub 会限制单条连接的速度，同时开多条连接能明显更快；网络差时调小一点更稳。")
+        uform.addRow("下载并发", self.update_threads_spin)
+        self.update_mirror_check = QCheckBox("直连时尝试国内加速镜像")
+        self.update_mirror_check.setChecked(self.repo.get_bool("update_mirror", True))
+        self.update_mirror_check.setToolTip(
+            "镜像由第三方中转，时快时慢，程序会在下载前实测每条线路，只用达标的那条。")
+        uform.addRow("", self.update_mirror_check)
+        self.update_proxy_edit = QLineEdit(self.repo.get_setting("update_proxy"))
+        self.update_proxy_edit.setPlaceholderText("可留空；例如 http://127.0.0.1:10808")
+        uform.addRow("下载代理（可选）", self.update_proxy_edit)
+        u.addLayout(uform)
+
         urow = QHBoxLayout()
         self.btn_check_update = QPushButton("检查更新")
         self.btn_check_update.clicked.connect(self._check_update)
@@ -391,6 +408,9 @@ class SettingsPage(QWidget):
             "auto_resume_on_start": "1" if self.resume_check.isChecked() else "0",
             "phone_on_start": "1" if self.phone_check.isChecked() else "0",
             "auto_check_update": "1" if self.auto_update_check.isChecked() else "0",
+            "update_threads": self.update_threads_spin.value(),
+            "update_mirror": "1" if self.update_mirror_check.isChecked() else "0",
+            "update_proxy": self.update_proxy_edit.text().strip(),
             "ui_theme": self.theme_combo.currentData(),
             "adb_path": self.adb_path_edit.text().strip(),
             "adb_timeout_sec": self.adb_timeout_spin.value(),
@@ -427,6 +447,9 @@ class SettingsPage(QWidget):
         self.resume_check.setChecked(DEFAULT_SETTINGS["auto_resume_on_start"] == "1")
         self.phone_check.setChecked(DEFAULT_SETTINGS["phone_on_start"] == "1")
         self.auto_update_check.setChecked(DEFAULT_SETTINGS["auto_check_update"] == "1")
+        self.update_threads_spin.setValue(int(DEFAULT_SETTINGS["update_threads"]))
+        self.update_mirror_check.setChecked(DEFAULT_SETTINGS["update_mirror"] == "1")
+        self.update_proxy_edit.clear()
         self.private_check.setChecked(False)
         index = self.log_combo.findData(DEFAULT_SETTINGS["log_level"])
         self.log_combo.setCurrentIndex(max(0, index))

@@ -4,6 +4,7 @@ from __future__ import annotations
 from app.update.updater import (  # noqa: F401
     ReleaseInfo,
     UpdateError,
+    apply_patch,
     apply_update,
     check_update,
     download,
@@ -11,6 +12,7 @@ from app.update.updater import (  # noqa: F401
     is_frozen,
     is_newer,
     launch_apply,
+    launch_apply_patch,
     parse_version,
     run_apply_from_argv,
     sha256_of,
@@ -19,6 +21,7 @@ from app.update.updater import (  # noqa: F401
 __all__ = [
     "ReleaseInfo",
     "UpdateError",
+    "apply_patch",
     "apply_update",
     "check_update",
     "download",
@@ -26,6 +29,7 @@ __all__ = [
     "is_frozen",
     "is_newer",
     "launch_apply",
+    "launch_apply_patch",
     "parse_version",
     "run_apply_from_argv",
     "sha256_of",
