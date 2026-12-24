@@ -1,0 +1,16 @@
+# 多地区下载与安装测试平台 (MultiRegionDownloader) —— 运行依赖
+# Python 3.12+（实测 3.12 / 3.13 / 3.14 均可，PySide6 为 abi3 轮子）
+
+PySide6==6.12.1
+
+# HTTP 客户端（支持 SOCKS5 / HTTP 代理、HTTP/2）
+httpx[http2,socks]==0.29.0
+
+# 兼容性网络请求（备用下载通道与代理测试）
+requests[socks]>=2.32.0
+
+# 离线 IP 归属地库（纯真 qqwry.dat 解析，用于真实归属地查询）
+qqwry-py3==1.2.1
+
+# 打包 Windows EXE
+pyinstaller>=6.16

@@ -1,0 +1,41 @@
+{
+  "_note": "参考模板：软件当前从数据库 proxy_sources 表读取代理来源，并在“自动获取代理”页面管理。以下为交付环境中已配置的公开来源，可在页面启用/停用或删除；不会自动导入本文件。",
+  "sources": [
+    {
+      "name": "proxy-list.download · SOCKS5",
+      "url": "https://www.proxy-list.download/api/v1/get?type=socks5",
+      "protocol_hint": "socks5",
+      "enabled": true
+    },
+    {
+      "name": "proxy-list.download · HTTP",
+      "url": "https://www.proxy-list.download/api/v1/get?type=http",
+      "protocol_hint": "http",
+      "enabled": true
+    },
+    {
+      "name": "ProxySpace · SOCKS5",
+      "url": "https://proxyspace.pro/socks5.txt",
+      "protocol_hint": "socks5",
+      "enabled": true
+    },
+    {
+      "name": "ProxySpace · HTTP",
+      "url": "https://proxyspace.pro/http.txt",
+      "protocol_hint": "http",
+      "enabled": true
+    },
+    {
+      "name": "TheSpeedX · SOCKS5（镜像）",
+      "url": "https://ghproxy.net/https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt",
+      "protocol_hint": "socks5",
+      "enabled": true
+    },
+    {
+      "name": "TheSpeedX · HTTP（镜像）",
+      "url": "https://ghproxy.net/https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+      "protocol_hint": "http",
+      "enabled": true
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+.venv/
+build/
+dist/
+release/
+data/
+logs/
+__pycache__/
+*.pyc
+*.zip
+*.pdf
+*.log
+docs/screenshots/
+.pytest_cache/
