@@ -20,13 +20,13 @@ SHOTS = DOCS / "screenshots"
 
 COVER = """
 <h1 style="font-size:30pt; color:#1D4ED8;">{title}</h1>
-<p style="font-size:13pt; color:#334155;">MultiRegionDownloader v1.0</p>
+<p style="font-size:13pt; color:#334155;">MultiRegionDownloader v1.1.1</p>
 <p style="font-size:11pt; color:#475569;">
 真实公网出口 IP · 独立代理绑定 · Windows / Android 安装测试 · 可追溯统计
 </p>
 <hr>
 <p style="font-size:10.5pt; color:#475569;">
-文档版本：v1.0　生成日期：2026-12-12<br>
+文档版本：v1.1.1　生成日期：2026-12-24<br>
 适用系统：Windows 11 64 位<br>
 说明：本文档中的测试结论均来自实际运行；受外部资源限制的项已明确标注。
 </p>
@@ -140,6 +140,9 @@ def main() -> int:
         ("数据统计：区分请求、文件、安装、设备、独立测试环境", SHOTS / "v2_09_stats.png"),
         ("软件设置：主题、ADB、备份恢复、操作日志", SHOTS / "v2_11_settings.png"),
         ("浅色主题抽查", SHOTS / "v2_light_home.png"),
+        ("手机屏幕：左侧设备信息、右侧手机桌面，每次打开随机一台机型", SHOTS / "phone_home.png"),
+        ("手机屏幕「关于手机」：17 项机型与硬件参数", SHOTS / "phone_settings.png"),
+        ("换一台设备：机型、壁纸与硬件参数一起变化", SHOTS / "phone_roll.png"),
     ]
 
     build(DOCS / "USER_GUIDE.md", "使用说明", "界面与操作示例", ROOT / "使用说明.pdf", shots)
@@ -150,8 +153,11 @@ def main() -> int:
         ("打包版三任务：三个不同出口 IP 均完成", SHOTS / "exe_three_tasks.png"),
         ("打包版强制关闭后重开：9 任务 / 9 历史恢复", SHOTS / "exe_reopen.png"),
         ("单文件 EXE 首启：全新库 0 节点 / 0 任务", SHOTS / "single_first_run.png"),
+        ("v1.1 打包版启动：手机屏幕窗口自动弹出（iQOO 12）", SHOTS / "v111_exe.png"),
+        ("更新对话框：新版本说明、安装包大小、稍后 / 立即更新", SHOTS / "update_dialog.png"),
     ]
-    build(DOCS / "TEST_REPORT.md", "测试报告", "测试证据截图", ROOT / "测试报告.pdf", shots[:8] + exe_shots)
+    build(DOCS / "TEST_REPORT.md", "测试报告", "测试证据截图",
+          ROOT / "测试报告.pdf", shots[:8] + exe_shots)
     print("PDF 生成完成。")
     return 0
 

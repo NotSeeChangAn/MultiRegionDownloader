@@ -1,0 +1,149 @@
+"""更新对话框端到端测试（用本地 HTTP 服务当下载源，几秒跑完）。
+
+验证：点「立即更新」→ 进度条与状态文字更新 → 下载与 SHA256 校验通过 →
+弹出确认框（自动选“否”，不会真的替换本机文件）。
+
+注意：主线程用 processEvents + sleep 等事件，而不是 QTest.qWait，后者在 Windows
+上会让 python 写的本地 HTTP 服务线程拿不到 GIL，测试会误判为卡住。
+
+用法：python tests/ui_update_e2e.py <安装包路径>
+输出：docs/screenshots/update_progress.png
+"""
+from __future__ import annotations
+
+import http.server
+import socketserver
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+from app.config import VERSION  # noqa: E402
+from app.update import ReleaseInfo, sha256_of  # noqa: E402
+from app.ui import update_dialog as dialog_module  # noqa: E402
+from app.ui.theme import apply_theme  # noqa: E402
+
+OUT = ROOT / "docs" / "screenshots" / "update_progress.png"
+
+
+class _RepoStub:
+    def __init__(self, settings: dict) -> None:
+        self._settings = settings
+
+    def all_settings(self) -> dict:
+        return dict(self._settings)
+
+
+class _ServicesStub:
+    def __init__(self, settings: dict) -> None:
+        self.repo = _RepoStub(settings)
+
+    def shutdown(self) -> None:  # pragma: no cover - 测试里不会走到替换
+        pass
+
+
+def _serve(directory: Path) -> tuple[socketserver.TCPServer, int]:
+    handler = lambda *a, **kw: http.server.SimpleHTTPRequestHandler(  # noqa: E731
+        *a, directory=str(directory), **kw
+    )
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, httpd.server_address[1]
+
+
+def _pump(app: QApplication, seconds: float) -> None:
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.03)
+
+
+def main() -> int:
+    package = (Path(sys.argv[1]).resolve() if len(sys.argv) > 1
+               else ROOT / "release" / f"MultiRegionDownloader_v{VERSION}.zip")
+    if not package.exists():
+        print(f"找不到安装包：{package}")
+        return 1
+
+    httpd, port = _serve(package.parent)
+    info = ReleaseInfo(
+        version="9.9.9",
+        tag="v9.9.9",
+        notes="本地联调用更新说明：验证对话框的下载进度与确认流程。",
+        page_url="https://example.com/releases",
+        asset_name=package.name,
+        asset_url=f"http://127.0.0.1:{port}/{package.name}",
+        asset_size=package.stat().st_size,
+        asset_digest=f"sha256:{sha256_of(package)}",
+    )
+    print(f"本地源：{info.asset_url}  {info.asset_size} 字节", flush=True)
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    apply_theme(app, "dark")
+
+    dialog_module.is_frozen = lambda: True  # 让「立即更新」可点
+    # 安全阀：任何情况下都不要真的触发文件替换
+    applied: list[tuple[Path, Path]] = []
+    dialog_module.launch_apply = lambda new_root, install_dir: applied.append(
+        (new_root, install_dir)
+    )
+    dialog = dialog_module.UpdateDialog(_ServicesStub({}), info)
+    dialog.show()
+    _pump(app, 0.4)
+
+    answered = {"no": 0}
+
+    def answer_no() -> None:
+        for widget in app.topLevelWidgets():
+            if isinstance(widget, QMessageBox) and widget.isVisible():
+                button = widget.button(QMessageBox.No)
+                if button is not None:
+                    answered["no"] += 1
+                    print("  自动选择「否」关闭确认框", flush=True)
+                    button.click()
+
+    # 完成后弹出的确认框是模态的，用定时器在它的嵌套事件循环里自动选「否」
+    from PySide6.QtCore import QTimer
+
+    guard = QTimer()
+    guard.timeout.connect(answer_no)
+    guard.start(300)
+
+    dialog.btn_now.click()
+    print("已点击「立即更新」，开始下载…", flush=True)
+
+    shots = []
+    start = time.time()
+    while time.time() - start < 300:
+        app.processEvents()
+        value = dialog.bar.value()
+        text = dialog.status.text()
+        if value > 0 and not shots:
+            shots.append(value)
+            print(f"  进度已走动：{value / 10:.0f}%  {text}", flush=True)
+        if "已就绪" in text or "更新失败" in text:
+            break
+        time.sleep(0.03)
+
+    dialog.grab().save(str(OUT))
+    _pump(app, 0.3)
+    print(f"最终状态：{dialog.status.text()}", flush=True)
+    print(f"进度：{dialog.bar.value() / 10:.0f}%  确认框次数：{answered['no']}", flush=True)
+    print(f"截图：{OUT}", flush=True)
+
+    ok = dialog.bar.value() >= 1000 and answered["no"] >= 1 and "已就绪" in dialog.status.text()
+    print(f"是否触发替换：{len(applied)} 次（应为 0）", flush=True)
+    ok = ok and not applied
+    dialog.close()
+    httpd.shutdown()
+    print("E2E OK" if ok else "E2E FAILED")
+    return 0 if ok else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

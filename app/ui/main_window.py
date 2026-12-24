@@ -7,6 +7,7 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -260,7 +261,7 @@ class MainWindow(QMainWindow):
                 return
             dialog = UpdateDialog(self.services, info, self)
             dialog.exec()
-            if dialog.result() == dialog.Rejected:
+            if dialog.result() == int(QDialog.Rejected):
                 self.repo.set_setting("update_skipped_version", latest)
             return
         if not self._update_silent:

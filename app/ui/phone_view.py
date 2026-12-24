@@ -12,7 +12,7 @@ from datetime import datetime
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter,
                            QPainterPath, QPen, QRegion)
-from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPushButton, QScrollArea, QStackedWidget,
                                QVBoxLayout, QWidget)
 
@@ -701,8 +701,12 @@ class PhoneWindow(QDialog):
         super().__init__(parent)
         self.setWindowTitle("手机屏幕 · 模拟设备")
         self.setModal(False)
-        self.resize(1080, 900)
-        self.setMinimumSize(940, 780)
+        screen = QApplication.primaryScreen()
+        avail = screen.availableGeometry() if screen is not None else None
+        width = min(1080, int(avail.width() * 0.94)) if avail else 1080
+        height = min(900, int(avail.height() * 0.92)) if avail else 900
+        self.resize(max(width, 820), max(height, 660))
+        self.setMinimumSize(780, 620)
         self.profile = make_profile()
         self._build()
         self._apply_profile()
@@ -776,7 +780,17 @@ class PhoneWindow(QDialog):
         note.setFixedWidth(340)
         left.addWidget(note)
         left.addStretch(1)
-        root.addLayout(left)
+
+        panel = QWidget()
+        panel.setLayout(left)
+        panel.setFixedWidth(376)
+        scroller = QScrollArea()
+        scroller.setWidget(panel)
+        scroller.setWidgetResizable(True)
+        scroller.setFrameShape(QFrame.NoFrame)
+        scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroller.setFixedWidth(392)
+        root.addWidget(scroller)
 
         holder = QHBoxLayout()
         self.shell = PhoneShell(self.profile)

@@ -6,7 +6,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QMessageBox,
                                QProgressBar, QPushButton, QTextBrowser,
                                QVBoxLayout)
@@ -116,8 +116,9 @@ class UpdateDialog(QDialog):
         self.status.setText("正在下载安装包…")
         work = Path(tempfile.gettempdir()) / "MultiRegionDownloader_update" / self.info.version
         self.worker = _Worker(self.info, self.services.repo.all_settings(), work)
-        self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_finished)
+        # 明确用队列连接：worker 在 python 线程里跑，界面更新必须在主线程执行
+        self.worker.progress.connect(self._on_progress, Qt.QueuedConnection)
+        self.worker.finished.connect(self._on_finished, Qt.QueuedConnection)
         threading.Thread(target=self.worker.run, daemon=True).start()
 
     def _on_progress(self, done: int, total: int) -> None:

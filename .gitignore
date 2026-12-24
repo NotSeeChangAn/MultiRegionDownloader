@@ -11,3 +11,6 @@ __pycache__/
 *.log
 docs/screenshots/
 .pytest_cache/
+tests/_tmp_*/
+tests/_tmp_local_dl/
+tests/_tmp_worker/

@@ -269,7 +269,29 @@ RESULT: PASS
 - **单文件 EXE 未复测下载/安装**：只验证了首启建库与首页；下载与节点检测在 onedir 版完成。
 - **Android 仍无真机/模拟器**：打包版只确认 Android 页能正常显示“未找到 adb”的提示，不构成真机验收。
 
-## 七、未完成 / 受限项（必须如实说明）
+## 七、v1.1 新增功能实测
+
+| 项目 | 做法 | 结果 |
+| --- | --- | --- |
+| 手机屏幕窗口渲染 | `tests/ui_phone_shot.py` 真实窗口抓图 | 通过：机身、状态栏、桌面 12 图标 + Dock、关于手机 17 项参数均正常，中文不再出现方块 |
+| 换机 / 重生成硬件 | 连续调用换机与重生成 | 通过：机型、壁纸、机身配色、内存/存储/序列号/Android ID 同时变化 |
+| 打包版启动自动显示手机 | 运行 `dist\MultiRegionDownloader\MultiRegionDownloader.exe` | 通过：主窗口正常，约 0.4 秒后弹出手机窗口（截图见证据页），标题栏版本为 v1.1.1 |
+| 打包版自动检查更新 | 启动后读取数据库 `app_settings.update_last_check` | 通过：启动约 6 秒写入检查时间，说明静默检查已执行且未报错 |
+| 检查更新接口 | `tests/test_update_flow.py` 调 `check_update()` | 通过：读到 v1.1.0，资产名/大小/digest 与 Release 一致 |
+| 安装包下载 | `tests/test_update_download.py` 经 `http://127.0.0.1:10808` 真实下载 | 通过：63.5 MB 用时 419 秒，SHA256 与 Release 声明完全一致 |
+| 解压与结构校验 | `tests/test_update_flow.py --asset release\...zip` | 通过：解压后 `MultiRegionDownloader.exe` 与 `_internal` 齐全，exe 哈希与打包产物一致 |
+| 覆盖替换 | `tests/test_update_apply.ps1`：v1.0 目录 + `--apply-update` | 通过：183 个文件替换完成、退出码 0、exe 哈希变为新版本、自动启动新程序，替换日志完整 |
+| 更新窗口全流程 | `tests/ui_update_e2e.py`：本地 HTTP 源当下载地址，程序内点「立即更新」 | 通过：进度条从 0 走到 100%、状态文字同步、SHA256 校验通过、解压完成并弹出确认框（自动点「否」，未改动本机文件） |
+| 打包版发现新版本 | 运行已安装的 v1.1.0，发布源为 v1.1.1 | 通过：启动 6 秒后自动弹出更新窗口，显示“发现新版本 v1.1.1 / 当前版本 v1.1.0 / 安装包 63.5 MB” |
+
+上述测试中唯一受外部条件影响的是下载速度（本机到 GitHub 约 1.2 Mbps），功能本身已验证。
+
+### 本轮修掉的两个缺陷
+
+1. 更新窗口关闭后主界面报 `AttributeError`（把 `QDialog.Rejected` 写成了实例属性），已改为类枚举访问；这是 v1.1.2 的修复内容。
+2. 下载线程用 python `threading.Thread` 跑，信号默认按直连投递，界面槽函数实际在子线程里执行（从子线程弹模态框）。已改为显式 `Qt.QueuedConnection`，界面更新与确认框都在主线程执行。
+
+## 八、未完成 / 受限项（必须如实说明）
 
 1. **区县级代理缺失**：临泉县、颍上县、颍州区没有可验证的真实出口代理；软件按设计提示无节点，未伪造。
 2. **Android 无真机**：本机无 adb、无 Android 设备/模拟器；ADB/APK 链路仅用测试替身验证。
@@ -277,8 +299,10 @@ RESULT: PASS
 4. **独立用户统计未验证**：没有开发者授权后台接口，统计页与 CSV 均显示“未接入/未验证”。
 5. **IP 库精度**：默认库以市级为主，区县级结果取决于数据源；不能保证所有 IP 都有区县。
 6. **单文件 EXE**：onedir 为推荐分发形态；单文件 EXE 启动更慢，首次解压可能需要数秒。
+7. **手机屏幕为界面模拟**：机型与硬件参数为随机生成的预览数据，不是真机投屏；真机信息需用 ADB 在“Android 测试设备”读取。
+8. **更新依赖 GitHub 可达**：本机直连 api.github.com 可用，但下载带宽约 1.2 Mbps；网络不通时需在设置里配代理。
 
-## 八、复现方式
+## 九、复现方式
 
 ```bat
 cd D:\IP下载工具
@@ -290,6 +314,11 @@ cd D:\IP下载工具
 .venv\Scripts\python.exe tests\test_export_csv.py
 .venv\Scripts\python.exe tests\fault_injection_proxy_loss.py
 .venv\Scripts\python.exe tests\test_real_download_device.py
+.venv\Scripts\python.exe tests\ui_phone_shot.py
+.venv\Scripts\python.exe tests\test_update_flow.py
+.venv\Scripts\python.exe tests\test_update_download.py
+pwsh -File tests\test_update_apply.ps1
+.venv\Scripts\python.exe tests\ui_update_shot.py
 ```
 
 每个脚本退出码 0 即通过；代理类测试依赖当时公网代理可用性，若代理已失效会失败而不是伪造成功。

@@ -112,7 +112,7 @@ def _headers() -> dict:
 
 def _client(proxy: str | None, timeout: float = 15.0) -> httpx.Client:
     return httpx.Client(proxy=proxy, timeout=timeout, headers=_headers(),
-                        follow_redirects=True)
+                        follow_redirects=True, trust_env=False)
 
 
 def _repo(settings: dict) -> tuple[str, str]:
@@ -122,21 +122,28 @@ def _repo(settings: dict) -> tuple[str, str]:
 
 
 def _get_json(settings: dict, url: str) -> dict:
+    """逐个网络通道请求接口；404 只代表当前通道没拿到，换下一个再试。"""
     errors: list[str] = []
+    only_404 = True
     for proxy in proxy_candidates(settings):
-        try:
-            with _client(proxy) as client:
-                response = client.get(url)
-                if response.status_code == 404:
-                    raise UpdateError("代码库或发布页不存在（404）")
-                if response.status_code == 403:
-                    raise UpdateError("GitHub 接口访问受限（403），请稍后再试")
+        label = proxy or "直连"
+        for attempt in range(2):
+            try:
+                with _client(proxy) as client:
+                    response = client.get(url)
+                if response.status_code in (403, 404):
+                    errors.append(f"{label}：HTTP {response.status_code}")
+                    if response.status_code == 403:
+                        only_404 = False
+                    break
                 response.raise_for_status()
                 return response.json()
-        except UpdateError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"{proxy or '直连'}：{exc}")
+            except Exception as exc:  # noqa: BLE001
+                only_404 = False
+                errors.append(f"{label}：{exc}")
+                time.sleep(1.0)
+    if only_404:
+        raise UpdateError("代码库或发布页不存在（404），请确认发布源 owner/repo 与网络是否正常")
     raise UpdateError("连接 GitHub 失败：" + "；".join(errors[-2:]))
 
 
@@ -218,12 +225,16 @@ def extract(package: Path, work_dir: Path) -> Path:
     """解压安装包，返回新版本 exe 所在目录。"""
     if work_dir.exists():
         shutil.rmtree(work_dir, ignore_errors=True)
+    if work_dir.exists():  # 上一次的文件被占用/杀毒锁住，换一个目录解压
+        work_dir = work_dir.with_name(f"{work_dir.name}-{int(time.time())}")
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         with zipfile.ZipFile(package) as archive:
             archive.extractall(work_dir)
     except zipfile.BadZipFile as exc:
         raise UpdateError(f"安装包已损坏：{exc}") from exc
+    except PermissionError as exc:
+        raise UpdateError(f"解压失败，文件可能被占用或被安全软件拦截：{exc}") from exc
     exe = None
     for candidate in work_dir.rglob(EXE_NAME):
         exe = candidate

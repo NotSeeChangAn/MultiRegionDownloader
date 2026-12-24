@@ -11,7 +11,7 @@ from pathlib import Path
 
 APP_NAME = "多地区下载与安装测试平台"
 APP_NAME_EN = "MultiRegionDownloader"
-VERSION = "1.1.0"
+VERSION = "1.1.2"
 ORG = "MultiRegionDownloader"
 
 PROTOCOLS = ("http", "https", "socks5")

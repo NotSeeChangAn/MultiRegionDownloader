@@ -21,9 +21,9 @@ DIST_APP = ROOT / "dist" / "MultiRegionDownloader"
 RELEASE_DIR = ROOT / "release"
 SKIP_PARTS = {"data", "logs", "__pycache__", ".pytest_cache"}
 SOURCE_SKIP_DIRS = {".venv", "build", "dist", "release", "data", "logs", "__pycache__",
-                    ".git", ".idea", ".pytest_cache"}
+                    ".git", ".idea", ".pytest_cache", "_internal"}
 SOURCE_SKIP_SUFFIX = {".zip", ".pyc"}
-SOURCE_SKIP_FILES = {"测试报告.pdf", "使用说明.pdf"}
+SOURCE_SKIP_FILES = {"测试报告.pdf", "使用说明.pdf", "MultiRegionDownloader.exe"}
 
 
 def sha256_of(path: Path) -> str:
