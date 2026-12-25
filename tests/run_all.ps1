@@ -18,6 +18,7 @@ if (-not (Test-Path $python)) {
 }
 
 $tests = @(
+    "tests\test_db_migration.py",
     "tests\test_netguard_gateway.py",
     "tests\test_lease_manager.py",
     "tests\test_browser_flow.py",
