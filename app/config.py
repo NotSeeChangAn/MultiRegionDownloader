@@ -11,7 +11,7 @@ from pathlib import Path
 
 APP_NAME = "多地区下载与安装测试平台"
 APP_NAME_EN = "MultiRegionDownloader"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 ORG = "MultiRegionDownloader"
 
 PROTOCOLS = ("http", "https", "socks5")
@@ -105,7 +105,16 @@ QQWRY_DAT = DATA_DIR / "qqwry.dat"
 # 打包进 EXE 的离线地理库（用户数据目录没有 qqwry.dat 时回退使用）
 QQWRY_BUNDLED = RESOURCE_DIR / "resources" / "geo" / "qqwry.dat"
 
-for _d in (DATA_DIR, LOG_DIR, EXPORT_DIR):
+# 运行期数据（SDK / AVD / 浏览器配置 / 录像），一律放在可写目录，不进安装包
+RUNTIME_DIR = DATA_DIR.parent / "runtime"
+ANDROID_DIR = RUNTIME_DIR / "android"
+AVD_HOME = ANDROID_DIR / "avd"
+BROWSER_DIR = RUNTIME_DIR / "browser"
+COOKIE_DIR = RUNTIME_DIR / "cookies"
+RECORD_DIR = RUNTIME_DIR / "recordings"
+
+for _d in (DATA_DIR, LOG_DIR, EXPORT_DIR, RUNTIME_DIR, ANDROID_DIR, AVD_HOME,
+           BROWSER_DIR, COOKIE_DIR, RECORD_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 # ---------------------------------------------------------------- 默认设置
@@ -153,6 +162,51 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "stats_api_last_result": "",
     "stats_api_independent_users": "",
     "stats_api_note": "",
+    # ---------------- v1.3：出口探测与泄漏取证（T-02/T-03/T-04） ----------------
+    "echo_endpoints": "",                 # 逗号分隔自定义回显端点，空=内置列表（含 IPv6）
+    "leak_check_endpoints": "",           # 逗号分隔请求头取证端点，空=内置列表
+    "verify_require_baseline": "0",       # 1=拿不到直连基线时拒绝使用节点（严格模式）
+    "collector_trust_env": "0",           # 采集列表时是否沿用系统代理
+    # ---------------- v1.3：代理租约与网关（T-08~T-15） ----------------
+    "lease_exclusive": "1",               # 同一出口 IP 同一时刻只服务一个租约
+    "lease_dedupe_exit_ip": "1",          # 按“实际出口 IP”去重，而不只是节点 ID
+    "lease_warm_pool": "2",               # 预热池目标数量
+    "lease_fail_cooldown_min": "10",      # 节点失败冷却（分钟）
+    "lease_ttl_min": "120",               # 租约最长存活（分钟），到期回收防泄漏
+    "gateway_deny_ports": "25,465,587",   # 网关禁止的远端端口（防被当邮件出口）
+    "gateway_max_conns": "512",           # 单网关并发连接上限
+    # ---------------- v1.3：内置浏览器（T-16~T-25） ----------------
+    "browser_tabs_per_session": "1",      # 1=一标签一进程（隔离最强）
+    "browser_reassign_on_reload": "1",
+    "browser_reassign_on_history": "1",
+    "browser_spa_route_as_nav": "0",
+    "browser_kill_tunnels_on_switch": "1",
+    "browser_lease_timeout_ms": "1500",
+    "browser_home_page": "about:blank",
+    "browser_max_sessions": "6",
+    "browser_user_agent": "",
+    # ---------------- v1.3：Android 虚拟设备（T-26~T-41） ----------------
+    "android_sdk_root": "",
+    "android_java_home": "",
+    "avd_home": str(AVD_HOME),
+    "scrcpy_path": "",
+    "device_manage_limit": "10",          # 台账上限
+    "max_running_devices": "0",           # 0=按资源公式自动
+    "device_ram_mb_default": "2048",
+    "device_cores_default": "2",
+    "device_start_stagger_ms": "3000",
+    "device_boot_timeout_sec": "180",
+    "device_gateway_enabled": "1",
+    "device_proxy_mode": "http_proxy",    # http_proxy / guest_vpn / off
+    "device_probe_interval_min": "10",    # 设备出口复检间隔
+    "screen_max_size": "1024",
+    "screen_max_fps": "30",
+    # ---------------- v1.3：网络与资源（T-42~T-46） ----------------
+    "egress_force_ipv4": "1",
+    "net_audit_retention_days": "30",
+    "resource_sample_sec": "3",
+    "resource_reserve_mb": "0",           # 0=按 max(4096, 25% 总内存) 计算
+    "nav_audit_retention_days": "30",
 }
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 MultiRegionDownloader/1.0"

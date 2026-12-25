@@ -28,6 +28,7 @@ from app.ui.events_bridge import EventBridge
 from app.ui.async_task import AsyncRunner
 from app.ui.phone_view import show_phone_window
 from app.ui.pages.android_devices import AndroidDevicesPage
+from app.ui.pages.browser import BrowserPage
 from app.ui.pages.collector import CollectorPage
 from app.ui.pages.downloads import DownloadsPage
 from app.ui.pages.history import HistoryPage
@@ -35,9 +36,11 @@ from app.ui.pages.home import HomePage
 from app.ui.pages.importer import ImportPage
 from app.ui.pages.install_test import InstallTestPage
 from app.ui.pages.nodes import NodesPage
+from app.ui.pages.providers import ProvidersPage
 from app.ui.pages.region import RegionPage
 from app.ui.pages.settings import SettingsPage
 from app.ui.pages.stats import StatsPage
+from app.ui.pages.virtual_phones import VirtualPhonesPage
 from app.ui.pages.windows_devices import WindowsDevicesPage
 from app.ui.theme import apply_theme
 from app.utils.helpers import format_speed, now_iso
@@ -129,10 +132,13 @@ class MainWindow(QMainWindow):
         self.downloads_page = DownloadsPage(services, self.bridge, self)
         self.nodes_page = NodesPage(services, self.bridge, self)
         self.collector_page = CollectorPage(services, self.bridge, self)
+        self.providers_page = ProvidersPage(services, self.bridge, self)
+        self.browser_page = BrowserPage(services, self.bridge, self)
         self.import_page = ImportPage(services, self.bridge, self)
         self.region_page = RegionPage(services, self.bridge, self)
         self.windows_devices_page = WindowsDevicesPage(services, self.bridge, self)
         self.android_devices_page = AndroidDevicesPage(services, self.bridge, self)
+        self.virtual_phones_page = VirtualPhonesPage(services, self)
         self.install_page = InstallTestPage(services, self.bridge, self)
         self.stats_page = StatsPage(services, self.bridge, self)
         self.history_page = HistoryPage(services, self.bridge, self)
@@ -140,9 +146,10 @@ class MainWindow(QMainWindow):
 
         self.pages: list[QWidget] = [
             self.home, self.downloads_page, self.nodes_page, self.collector_page,
-            self.import_page, self.region_page, self.windows_devices_page,
-            self.android_devices_page, self.install_page, self.stats_page,
-            self.history_page, self.settings_page,
+            self.providers_page, self.browser_page, self.import_page, self.region_page,
+            self.windows_devices_page, self.android_devices_page, self.virtual_phones_page,
+            self.install_page,
+            self.stats_page, self.history_page, self.settings_page,
         ]
         for page in self.pages:
             self.stack.addWidget(page)
@@ -150,8 +157,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         nav_items = [
-            "首页", "下载管理", "IP 节点管理", "自动获取代理", "手动导入代理", "地区管理",
-            "Windows 测试设备", "Android 测试设备", "安装测试", "数据统计", "历史记录", "软件设置",
+            "首页", "下载管理", "IP 节点管理", "自动获取代理", "代理管理中心", "内置浏览器",
+            "手动导入代理", "地区管理", "Windows 测试设备", "Android 测试设备", "虚拟手机",
+            "安装测试",
+            "数据统计", "历史记录", "软件设置",
         ]
         for index, title in enumerate(nav_items):
             item = QListWidgetItem(title)
@@ -160,7 +169,7 @@ class MainWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self._on_nav_changed)
         self.nav.setCurrentRow(0)
 
-        self.nodes_page.gotoImport.connect(lambda: self.nav.setCurrentRow(4))
+        self.nodes_page.gotoImport.connect(lambda: self.nav.setCurrentRow(6))
         self.bridge.historyUpdated.connect(lambda _payload: self.history_page._mark_dirty())
         self.bridge.taskUpdated.connect(lambda _payload: self.home.refresh_stats())
         self.bridge.nodeUpdated.connect(lambda _payload: self.home.refresh_stats())

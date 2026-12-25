@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
@@ -87,7 +87,8 @@ class ProxyTester:
 
         with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="proxy-test") as pool:
             futures = {pool.submit(worker, node): node for node in node_list}
-            for future in futures:
+            # 按「完成顺序」回收结果：某个节点慢不会拖住整体进度回调
+            for future in as_completed(futures):
                 node = futures[future]
                 try:
                     result = future.result()

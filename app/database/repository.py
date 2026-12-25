@@ -8,6 +8,7 @@ from typing import Any, Iterable, Sequence
 
 from app.config import DEFAULT_SETTINGS, GEO_PRECISION_RANK, GEO_PRECISION_UNKNOWN
 from app.database.db import Database
+from app.database.repository_v3 import RepositoryV3Mixin
 from app.proxy.model import ProxyNode, TestResult
 from app.utils.helpers import now_iso
 
@@ -44,7 +45,7 @@ LEGACY_SOURCE_URLS: dict[str, str] = {
 }
 
 
-class Repository:
+class Repository(RepositoryV3Mixin):
     def __init__(self, db: Database | None = None) -> None:
         self.db = db or Database()
         self._settings_cache: dict[str, str] = {}

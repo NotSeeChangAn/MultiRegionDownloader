@@ -50,7 +50,7 @@ from app.utils.helpers import humanize_error, now_iso, safe_filename, unique_pat
 
 logger = logging.getLogger(__name__)
 
-CHUNK_SIZE = 65536        # 256 KB
+CHUNK_SIZE = 65536        # 64 KB（流式读取块大小）
 MIN_SEGMENT_SIZE = 1024 * 1024  # 小于 1MB 不值得分段
 MAX_SEGMENTS = 16
 
@@ -122,6 +122,7 @@ class DownloadWorker(threading.Thread):
         verifier: ExitVerifier,
         node: ProxyNode,
         allow_private: bool = False,
+        lease=None,
     ) -> None:
         super().__init__(name=f"task-{task_id}", daemon=True)
         self.task_id = task_id
@@ -129,9 +130,11 @@ class DownloadWorker(threading.Thread):
         self.verifier = verifier
         self.node = node
         self.allow_private = allow_private
+        self.lease = lease
         self.task: dict[str, Any] = repo.get_task(task_id) or {}
 
-        self.proxy_url = node.proxy_url()
+        # 有租约时以租约的实际出口为准（租约可能换到别的节点），否则沿用任务绑定节点
+        self.proxy_url = getattr(lease, "proxy_url", None) or node.proxy_url()
         self._pause_req = threading.Event()
         self._cancel_req = threading.Event()
         self._abort = threading.Event()

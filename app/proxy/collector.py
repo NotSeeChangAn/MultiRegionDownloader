@@ -41,7 +41,8 @@ class ProxyCollector:
         try:
             with httpx.Client(
                 timeout=httpx.Timeout(20.0, connect=10.0),
-                trust_env=True,             # 仅采集列表时允许沿用系统网络环境
+                # 默认不沿用系统代理（避免采集结果被本机代理污染）；可在设置里开启
+                trust_env=self.repo.get_bool("collector_trust_env", False),
                 follow_redirects=True,
                 headers={"User-Agent": USER_AGENT},
             ) as client:

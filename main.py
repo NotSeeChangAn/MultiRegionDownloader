@@ -47,6 +47,39 @@ def main() -> int:
 
         return run_apply_from_argv(sys.argv)
 
+    # 浏览器 worker：独立进程承载一个浏览器会话（每标签一个进程才能做到代理隔离）
+    if "--browser-worker" in sys.argv:
+        from app.browser.worker import run_worker_from_argv
+
+        return run_worker_from_argv(sys.argv)
+
+    # 打包自检：离屏构造主窗口与全部页面，用于验证 EXE 是否完整（不写真实数据库）
+    if "--selftest" in sys.argv:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import tempfile
+
+        from PySide6.QtWidgets import QApplication
+
+        from app.services import Services
+        from app.ui.main_window import MainWindow
+
+        app = QApplication(sys.argv)
+        tmp = Path(tempfile.mkdtemp(prefix="mrd-selftest-"))
+        services = Services(db_path=tmp / "selftest.db")
+        window = MainWindow(services)
+        count = window.stack.count()
+        names = [window.nav.item(i).text() for i in range(window.nav.count())]
+        print(f"SELFTEST pages={count} nav={len(names)}")
+        print("SELFTEST pages list: " + " / ".join(names))
+        print(f"SELFTEST browser={'ok' if services.browser is not None else 'unavailable'}")
+        print(f"SELFTEST virtual_devices={'ok' if services.virtual_devices is not None else 'unavailable'}")
+        window._allow_close = True
+        services.shutdown()
+        app.quit()
+        ok = count == len(names) and count >= 14
+        print("SELFTEST " + ("OK" if ok else "FAILED"))
+        return 0 if ok else 2
+
     setup_logging("INFO")
     _set_app_id()
     _install_excepthook()
@@ -59,12 +92,25 @@ def main() -> int:
     from app.services import Services
     from app.ui.main_window import MainWindow
     from app.ui.theme import apply_theme
+    from app.utils.single_instance import SingleInstance
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(APP_NAME_EN)
     app.setQuitOnLastWindowClosed(False)
+
+    # 单实例互斥：两个进程同时写同一个 app.db 会导致任务重复调度与锁冲突
+    guard = SingleInstance()
+    if not guard.acquire():
+        logging.getLogger("main").warning("检测到程序已在运行，本次启动退出")
+        QMessageBox.information(
+            None, "程序已在运行",
+            f"{APP_NAME} 已经在运行。\n请在任务栏或托盘里切换回已打开的窗口。",
+        )
+        return 0
+    app._single_instance = guard  # 持有引用，进程退出时释放
+
     if ICON_PATH.exists():
         app.setWindowIcon(QIcon(str(ICON_PATH)))
 

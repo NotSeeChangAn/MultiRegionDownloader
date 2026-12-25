@@ -202,3 +202,93 @@ class AdbClient:
             return proc.stdout.strip()
         except AdbError:
             return ""
+
+    # ------------------------------------------------------------ 文件传输
+    def push(self, serial: str, local: str, remote: str) -> tuple[bool, str]:
+        proc = self._run(["push", str(local), remote], serial=serial, timeout=max(120, self.timeout * 4))
+        text = (proc.stdout + "\n" + proc.stderr).strip()
+        return (proc.returncode == 0 and "error" not in text.lower()), text
+
+    def pull(self, serial: str, remote: str, local: str) -> tuple[bool, str]:
+        proc = self._run(["pull", remote, str(local)], serial=serial, timeout=max(120, self.timeout * 4))
+        text = (proc.stdout + "\n" + proc.stderr).strip()
+        return (proc.returncode == 0 and "error" not in text.lower()), text
+
+    # ------------------------------------------------------------ 截图 / 录屏
+    def screencap(self, serial: str, timeout: int = 20) -> bytes:
+        """直接返回 PNG 字节（exec-out 避免二进制被换行破坏）。"""
+        if not self.path:
+            raise AdbError("未找到 adb")
+        cmd = [self.path, "-s", serial, "exec-out", "screencap", "-p"]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout, shell=False)
+        except subprocess.TimeoutExpired as exc:
+            raise AdbError("截图超时") from exc
+        if proc.returncode != 0 or not proc.stdout.startswith(b"\x89PNG"):
+            raise AdbError(f"截图失败：{(proc.stderr or b'')[:200]!r}")
+        return proc.stdout
+
+    def screenrecord_start(self, serial: str, remote: str = "/sdcard/mr_record.mp4",
+                           seconds: int = 180) -> None:
+        if not self.path:
+            raise AdbError("未找到 adb")
+        cmd = [self.path, "-s", serial, "shell", "screenrecord",
+               "--time-limit", str(int(seconds)), remote]
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         shell=False, creationflags=_no_window_flag())
+
+    def screenrecord_stop(self, serial: str) -> None:
+        self._run(["shell", "pkill", "-2", "screenrecord"], serial=serial, timeout=15)
+
+    # ------------------------------------------------------------ 输入
+    def tap(self, serial: str, x: int, y: int) -> None:
+        self._run(["shell", "input", "tap", str(int(x)), str(int(y))], serial=serial, timeout=15)
+
+    def swipe(self, serial: str, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
+        self._run(["shell", "input", "swipe", str(int(x1)), str(int(y1)),
+                   str(int(x2)), str(int(y2)), str(int(duration_ms))], serial=serial, timeout=20)
+
+    def text(self, serial: str, value: str) -> None:
+        escaped = str(value).replace(" ", "%s")
+        self._run(["shell", "input", "text", escaped], serial=serial, timeout=15)
+
+    def keyevent(self, serial: str, key: str | int) -> None:
+        self._run(["shell", "input", "keyevent", str(key)], serial=serial, timeout=15)
+
+    def shell(self, serial: str, *args: str, timeout: int | None = None) -> str:
+        proc = self._run(["shell", *[str(a) for a in args]], serial=serial,
+                         timeout=timeout or self.timeout)
+        return (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr and proc.returncode else "")
+
+    # ------------------------------------------------------------ 系统设置
+    def getprop(self, serial: str, key: str) -> str:
+        return self._getprop(serial, key)
+
+    def put_global(self, serial: str, key: str, value: str) -> bool:
+        proc = self._run(["shell", "settings", "put", "global", key, str(value)],
+                         serial=serial, timeout=20)
+        return proc.returncode == 0
+
+    def screen_size(self, serial: str) -> tuple[int, int]:
+        out = self.shell(serial, "wm", "size", timeout=15)
+        for line in out.splitlines():
+            line = line.strip()
+            if line.lower().startswith("physical size") and "x" in line:
+                try:
+                    w, h = line.split(":", 1)[1].strip().split("x")
+                    return int(w), int(h)
+                except ValueError:
+                    continue
+        return 0, 0
+
+    def start_activity(self, serial: str, action: str, data: str) -> tuple[bool, str]:
+        proc = self._run(["shell", "am", "start", "-a", action, "-d", data],
+                         serial=serial, timeout=30)
+        text = (proc.stdout + "\n" + proc.stderr).strip()
+        return ("Error" not in text and proc.returncode == 0), text
+
+
+def _no_window_flag() -> int:
+    if os.name != "nt":
+        return 0
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)

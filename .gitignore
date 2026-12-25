@@ -4,6 +4,7 @@ dist/
 release/
 data/
 logs/
+runtime/
 __pycache__/
 *.pyc
 *.zip
