@@ -211,8 +211,29 @@ COLUMN_ADDITIONS: dict[str, dict[str, str]] = {
     "virtual_devices": {
         "profile_snapshot_json": "TEXT",
         "last_probe_json": "TEXT",
+        # v4：设备网络与出口锁定状态
+        "net_mode": "TEXT",
+        "net_locked": "INTEGER",
+        "net_status_json": "TEXT",
+        "net_checked_at": "TEXT",
+        "lease_bound_at": "TEXT",
     },
 }
+
+# v4：设备网络事件（启动锁定、租约变更、阻断、恢复、验证结论）
+SCHEMA_V4_SQL = """
+CREATE TABLE IF NOT EXISTS device_net_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         TEXT NOT NULL,
+    device_id  INTEGER NOT NULL,
+    lease_id   TEXT,
+    event      TEXT NOT NULL,          -- start/lock/lease/block/resume/verify/stop/error
+    verdict    TEXT,                   -- ok/leak/mismatch/blocked/unknown
+    detail     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_dnevent_device ON device_net_events (device_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_dnevent_ts ON device_net_events (ts DESC);
+"""
 
 DEFAULT_PROFILES = [
     ("Pixel 6 · 1080p", 34, "system-images;android-34;google_apis;x86_64", "pixel_6",

@@ -457,6 +457,8 @@ class VirtualPhonesPage(QWidget):
             f"数据目录：{row.get('data_dir') or '-'}",
             f"代理网关：127.0.0.1:{row.get('gateway_port') or '-'}   设备内代理：{row.get('http_proxy_url') or '-'}",
             f"租约：{row.get('lease_id') or '-'}",
+            f"网络模式：{row.get('net_mode') or '-'}（{'已锁定' if row.get('net_locked') else '未锁定'}）",
+            f"最近网络验证：{row.get('net_checked_at') or '-'}",
             f"创建：{row.get('created_at') or '-'}    最近启动：{row.get('last_started_at') or '-'}",
             f"最近停止：{row.get('last_stopped_at') or '-'}",
         ]
@@ -484,9 +486,13 @@ class VirtualPhonesPage(QWidget):
             try:
                 data = json.loads(probe)
                 self.probe_view.setPlainText(
-                    f"结论：{data.get('verdict_text', '')}\n设备出口 IP：{data.get('ip', '')}\n"
-                    f"方法：{data.get('method', '')}\n时间：{data.get('at', '')}\n"
-                    f"错误：{data.get('error', '') or '无'}")
+                    "【设备内实测】\n"
+                    f"代理路径出口：{data.get('proxy_ip') or data.get('ip') or '未取到'}\n"
+                    f"直连阻断：{data.get('direct_blocked')}\n"
+                    f"DNS 阻断：{data.get('dns_blocked')}\n"
+                    f"结论：{data.get('verdict_text', '')}\n"
+                    f"时间：{data.get('checked_at') or data.get('at', '')}\n"
+                    f"错误/说明：{data.get('proxy_error') or data.get('direct_detail') or '无'}")
             except Exception:  # noqa: BLE001
                 self.probe_view.setPlainText(probe)
 

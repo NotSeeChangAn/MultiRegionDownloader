@@ -331,6 +331,29 @@ class RepositoryV3Mixin:
             ],
         )
 
+    # ------------------------------------------------------------ 设备网络事件
+    def add_net_event(self, device_id: int, event: str, verdict: str = "",
+                      detail: str = "", lease_id: str | None = None) -> None:
+        try:
+            self.db.execute(
+                "INSERT INTO device_net_events(ts, device_id, lease_id, event, verdict, detail)"
+                " VALUES(?,?,?,?,?,?)",
+                (now_iso(), int(device_id), lease_id, str(event), verdict or "", detail or ""),
+            )
+        except Exception:  # noqa: BLE001
+            # 事件日志失败不能影响设备控制流程
+            pass
+
+    def list_net_events(self, device_id: int | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM device_net_events WHERE 1=1"
+        params: list[Any] = []
+        if device_id is not None:
+            sql += " AND device_id=?"
+            params.append(int(device_id))
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(int(limit))
+        return [dict(r) for r in self.db.query_all(sql, params)]
+
     def list_audit(self, owner_type: str | None = None, owner_id: str | None = None,
                    allowed: int | None = None, limit: int = 300) -> list[dict[str, Any]]:
         sql = "SELECT * FROM net_audit WHERE 1=1"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 APP_NAME = "多地区下载与安装测试平台"
 APP_NAME_EN = "MultiRegionDownloader"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 ORG = "MultiRegionDownloader"
 
 PROTOCOLS = ("http", "https", "socks5")
@@ -197,7 +197,9 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "device_start_stagger_ms": "3000",
     "device_boot_timeout_sec": "180",
     "device_gateway_enabled": "1",
-    "device_proxy_mode": "http_proxy",    # http_proxy / guest_vpn / off
+    "device_proxy_mode": "http_proxy",    # http_proxy / guest_vpn / off（历史值，保留兼容）
+    "device_net_mode": "netlock",         # netlock（设备内 OUTPUT 白名单）/ http_proxy_only
+    "device_watchdog_sec": "20",          # 租约/网关看护周期
     "device_probe_interval_min": "10",    # 设备出口复检间隔
     "screen_max_size": "1024",
     "screen_max_fps": "30",

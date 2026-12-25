@@ -69,14 +69,23 @@ def main() -> int:
         window = MainWindow(services)
         count = window.stack.count()
         names = [window.nav.item(i).text() for i in range(window.nav.count())]
-        print(f"SELFTEST pages={count} nav={len(names)}")
+        page_items = [p for p in getattr(window, "_nav_pages", []) if p is not None]
+        print(f"SELFTEST pages={count} nav_items={len(names)} nav_pages={len(page_items)}")
         print("SELFTEST pages list: " + " / ".join(names))
         print(f"SELFTEST browser={'ok' if services.browser is not None else 'unavailable'}")
         print(f"SELFTEST virtual_devices={'ok' if services.virtual_devices is not None else 'unavailable'}")
+        try:
+            from app.android.netlock import AndroidNetLock  # noqa: F401
+            from app.netguard.policy import NetGuard  # noqa: F401
+
+            netlock_ok = True
+        except Exception:  # noqa: BLE001
+            netlock_ok = False
+        print(f"SELFTEST netlock={'ok' if netlock_ok else 'unavailable'}")
         window._allow_close = True
         services.shutdown()
         app.quit()
-        ok = count == len(names) and count >= 14
+        ok = netlock_ok and count == len(page_items) and count >= 16
         print("SELFTEST " + ("OK" if ok else "FAILED"))
         return 0 if ok else 2
 

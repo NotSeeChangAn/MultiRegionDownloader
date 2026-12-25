@@ -1,4 +1,4 @@
-"""离屏 GUI 冒烟测试：构造主窗口、逐页切换、截图。
+"""离屏 GUI 冒烟测试：构造主窗口、逐页切换、截图（v1.4 页面）。
 
 用法：
     .\\.venv\\Scripts\\python.exe tests\\smoke_gui.py             # 临时数据库
@@ -23,10 +23,23 @@ from app.ui.main_window import MainWindow  # noqa: E402
 from app.ui.theme import apply_theme  # noqa: E402
 
 PAGES = [
-    (0, "home"), (1, "downloads"), (2, "nodes"), (3, "collector"),
-    (4, "providers"), (5, "browser"), (6, "import"), (7, "region"),
-    (8, "windows_devices"), (9, "android_devices"), (10, "virtual_phones"),
-    (11, "install"), (12, "stats"), (13, "history"), (14, "settings"),
+    ("home", "home"),
+    ("providers", "providers"),
+    ("nodes", "nodes"),
+    ("collector", "collector"),
+    ("import", "import"),
+    ("region", "region"),
+    ("virtual_phones", "virtual_phones"),
+    ("emulator_ops", "emulator_ops"),
+    ("android_devices", "android_devices"),
+    ("net_verify", "net_verify"),
+    ("downloads", "downloads"),
+    ("install", "install"),
+    ("stats", "stats"),
+    ("history", "history"),
+    ("browser", "browser"),
+    ("windows_devices", "windows_devices"),
+    ("settings", "settings"),
 ]
 
 
@@ -42,22 +55,25 @@ def main() -> None:
 
     out = ROOT / "docs" / "screenshots"
     out.mkdir(parents=True, exist_ok=True)
-    for index, name in PAGES:
-        if index >= window.stack.count():
+    captured = 0
+    for index, (attr, name) in enumerate(PAGES):
+        page = getattr(window, f"{attr}_page", None) or getattr(window, attr, None)
+        if page is None:
             print("skip missing page", name)
             continue
-        window.nav.setCurrentRow(index)
+        window._goto_page(page)
         for _ in range(8):
             app.processEvents()
             time.sleep(0.05)
-        path = out / f"v3_{index:02d}_{name}.png"
+        path = out / f"v4_{index:02d}_{name}.png"
         window.grab().save(str(path))
+        captured += 1
         print("captured", name, "->", path.name)
 
     window._allow_close = True
     services.shutdown()
     app.quit()
-    print("smoke ok")
+    print(f"smoke ok pages={captured}")
 
 
 if __name__ == "__main__":

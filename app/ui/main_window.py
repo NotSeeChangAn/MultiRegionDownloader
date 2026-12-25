@@ -31,10 +31,12 @@ from app.ui.pages.android_devices import AndroidDevicesPage
 from app.ui.pages.browser import BrowserPage
 from app.ui.pages.collector import CollectorPage
 from app.ui.pages.downloads import DownloadsPage
+from app.ui.pages.emulator_ops import EmulatorOpsPage
 from app.ui.pages.history import HistoryPage
 from app.ui.pages.home import HomePage
 from app.ui.pages.importer import ImportPage
 from app.ui.pages.install_test import InstallTestPage
+from app.ui.pages.net_verify import NetVerifyPage
 from app.ui.pages.nodes import NodesPage
 from app.ui.pages.providers import ProvidersPage
 from app.ui.pages.region import RegionPage
@@ -109,7 +111,7 @@ class MainWindow(QMainWindow):
         brand = QLabel(APP_NAME)
         brand.setObjectName("brandTitle")
         brand.setWordWrap(True)
-        sub = QLabel("真实出口 IP · 下载与安装测试")
+        sub = QLabel("代理与模拟器管理中心")
         sub.setObjectName("brandSub")
         nav_layout.addWidget(brand)
         nav_layout.addWidget(sub)
@@ -117,7 +119,7 @@ class MainWindow(QMainWindow):
 
         self.nav = QListWidget()
         self.nav.setObjectName("navList")
-        self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         nav_layout.addWidget(self.nav, 1)
 
@@ -139,6 +141,8 @@ class MainWindow(QMainWindow):
         self.windows_devices_page = WindowsDevicesPage(services, self.bridge, self)
         self.android_devices_page = AndroidDevicesPage(services, self.bridge, self)
         self.virtual_phones_page = VirtualPhonesPage(services, self)
+        self.emulator_ops_page = EmulatorOpsPage(services, self)
+        self.net_verify_page = NetVerifyPage(services, self)
         self.install_page = InstallTestPage(services, self.bridge, self)
         self.stats_page = StatsPage(services, self.bridge, self)
         self.history_page = HistoryPage(services, self.bridge, self)
@@ -148,6 +152,7 @@ class MainWindow(QMainWindow):
             self.home, self.downloads_page, self.nodes_page, self.collector_page,
             self.providers_page, self.browser_page, self.import_page, self.region_page,
             self.windows_devices_page, self.android_devices_page, self.virtual_phones_page,
+            self.emulator_ops_page, self.net_verify_page,
             self.install_page,
             self.stats_page, self.history_page, self.settings_page,
         ]
@@ -156,20 +161,51 @@ class MainWindow(QMainWindow):
         root.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
-        nav_items = [
-            "首页", "下载管理", "IP 节点管理", "自动获取代理", "代理管理中心", "内置浏览器",
-            "手动导入代理", "地区管理", "Windows 测试设备", "Android 测试设备", "虚拟手机",
-            "安装测试",
-            "数据统计", "历史记录", "软件设置",
+        # 导航按职责分组：EXE 只做代理/设备/任务管理，手机操作在模拟器里完成
+        nav_items: list[tuple[str, QWidget | None]] = [
+            ("总览", self.home),
+            ("—— 代理管理 ——", None),
+            ("代理管理中心", self.providers_page),
+            ("IP 节点管理", self.nodes_page),
+            ("自动获取代理", self.collector_page),
+            ("手动导入代理", self.import_page),
+            ("地区管理", self.region_page),
+            ("—— 模拟器 ——", None),
+            ("模拟器管理", self.virtual_phones_page),
+            ("模拟器操作台", self.emulator_ops_page),
+            ("Android 测试设备", self.android_devices_page),
+            ("—— 网络 ——", None),
+            ("网络验证", self.net_verify_page),
+            ("—— 任务 ——", None),
+            ("下载管理", self.downloads_page),
+            ("安装测试", self.install_page),
+            ("数据统计", self.stats_page),
+            ("历史记录", self.history_page),
+            ("—— 辅助工具 ——", None),
+            ("桌面浏览器", self.browser_page),
+            ("Windows 测试设备", self.windows_devices_page),
+            ("—— 系统 ——", None),
+            ("软件设置", self.settings_page),
         ]
-        for index, title in enumerate(nav_items):
+        self._nav_pages: list[QWidget | None] = []
+        self._nav_rows: dict[QWidget, int] = {}
+        for title, page in nav_items:
             item = QListWidgetItem(title)
-            item.setSizeHint(QSize(180, 38))
+            item.setSizeHint(QSize(180, 32))
+            if page is None:
+                item.setFlags(Qt.NoItemFlags)
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+                item.setForeground(QColor("#7C8798"))
+            else:
+                self._nav_rows[page] = self.nav.count()
             self.nav.addItem(item)
+            self._nav_pages.append(page)
         self.nav.currentRowChanged.connect(self._on_nav_changed)
         self.nav.setCurrentRow(0)
 
-        self.nodes_page.gotoImport.connect(lambda: self.nav.setCurrentRow(6))
+        self.nodes_page.gotoImport.connect(lambda: self._goto_page(self.import_page))
         self.bridge.historyUpdated.connect(lambda _payload: self.history_page._mark_dirty())
         self.bridge.taskUpdated.connect(lambda _payload: self.home.refresh_stats())
         self.bridge.nodeUpdated.connect(lambda _payload: self.home.refresh_stats())
@@ -204,9 +240,14 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ 导航
     def _on_nav_changed(self, index: int) -> None:
-        if 0 <= index < self.stack.count():
-            self.stack.setCurrentIndex(index)
+        if 0 <= index < len(self._nav_pages) and self._nav_pages[index] is not None:
+            self.stack.setCurrentWidget(self._nav_pages[index])
             self.stack.currentWidget().setFocus()
+
+    def _goto_page(self, page: QWidget) -> None:
+        row = self._nav_rows.get(page)
+        if row is not None:
+            self.nav.setCurrentRow(row)
 
     def _apply_theme(self, *_payload) -> None:
         app = QApplication.instance()

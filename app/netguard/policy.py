@@ -178,8 +178,10 @@ class NetGuard:
         """Android 设备网络结论：严格区分"系统代理已配置"与"数据面确实走代理"。"""
         verdict = Verdict(scope=f"Android 设备 {device.get('name', device.get('id', '?'))}")
         mode = device.get("proxy_mode") or self.repo.get_setting("device_proxy_mode", "http_proxy")
-        verdict.add("mode", "代理模式", LEVEL_WARNING if mode == "http_proxy" else LEVEL_UNKNOWN,
-                    "系统 HTTP 代理（部分 App 可绕过）" if mode == "http_proxy" else f"模式：{mode}")
+        verdict.add("mode", "代理模式" if not device.get("net_mode") else "网络模式",
+                    LEVEL_SAFE if device.get("net_mode") == "netlock" else LEVEL_WARNING,
+                    "设备内 OUTPUT 白名单（非代理流量拒绝）" if device.get("net_mode") == "netlock"
+                    else f"仅系统 HTTP 代理（部分 App/协议可绕过）；模式：{device.get('net_mode') or mode}")
         if not device.get("http_proxy_url"):
             verdict.add("proxy", "代理配置", LEVEL_BLOCKED, "设备未绑定代理")
         else:
@@ -201,8 +203,14 @@ class NetGuard:
         else:
             verdict.add("dataplane", "设备数据面出口", LEVEL_UNKNOWN,
                         probe.get("error") or probe.get("verdict_text") or "无法确认")
-        verdict.add("coverage", "全设备流量覆盖", LEVEL_UNKNOWN,
-                    "系统代理不强制所有 App；需要 TUN/VPN 或网络层隔离才能宣称全覆盖（当前未实现）")
+        if device.get("net_mode") == "netlock" and int(device.get("net_locked") or 0):
+            verdict.add("coverage", "全设备流量覆盖", LEVEL_SAFE,
+                        "设备内 OUTPUT 白名单生效：HTTP(S) 经 EXE 网关代理；"
+                        "不遵循代理的 TCP/UDP/DNS/IPv6 流量被拒绝（不做透明转发，也不直连）")
+        else:
+            verdict.add("coverage", "全设备流量覆盖", LEVEL_WARNING,
+                        "仅有系统 HTTP 代理：UDP、QUIC、DNS、IPv6 或不遵循代理的 App 可能绕过；"
+                        "如需保证，请启用 netlock 模式（需可 root 的 Google APIs 镜像）")
         return verdict.finalize()
 
     # ------------------------------------------------------------ 下载 / 浏览器

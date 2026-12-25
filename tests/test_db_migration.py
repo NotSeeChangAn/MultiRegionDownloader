@@ -82,11 +82,11 @@ def main() -> int:
     conn = db.connection()
     version = conn.execute("pragma user_version").fetchone()[0]
     tables = table_count(copy)
-    check("升级到 user_version=3", version == 3, str(version))
-    check("新增 v3 表", tables >= before_tables + 9, f"{before_tables} → {tables}")
+    check("升级到 user_version=4", version == 4, str(version))
+    check("新增 v3/v4 表", tables >= before_tables + 10, f"{before_tables} → {tables}")
     for table in ("proxy_providers", "proxy_leases", "browser_sessions", "browser_tabs",
                   "navigation_tasks", "device_profiles", "virtual_devices", "net_audit",
-                  "resource_snapshots"):
+                  "resource_snapshots", "device_net_events"):
         exists = conn.execute(
             "select name from sqlite_master where type='table' and name=?", (table,)
         ).fetchone()
@@ -107,11 +107,11 @@ def main() -> int:
     version2 = conn2.execute("pragma user_version").fetchone()[0]
     tables2 = table_count(copy)
     counts2 = counts(copy)
-    check("版本仍为 3", version2 == 3)
+    check("版本仍为 4", version2 == 4)
     check("表数不变", tables2 == tables, f"{tables} → {tables2}")
     check("数据不变", counts2 == after_counts)
     cols = [r[1] for r in conn2.execute("pragma table_info(virtual_devices)")]
-    check("v3 增量列存在", "profile_snapshot_json" in cols and "last_probe_json" in cols)
+    check("v3/v4 增量列存在", {"profile_snapshot_json", "last_probe_json", "net_mode", "net_locked"} <= set(cols))
     db2.close()
 
     print()

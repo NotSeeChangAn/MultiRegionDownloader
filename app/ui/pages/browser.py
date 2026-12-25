@@ -36,7 +36,8 @@ class BrowserPage(QWidget):
         layout.setContentsMargins(18, 14, 18, 14)
         layout.setSpacing(8)
         layout.addWidget(PageHeader(
-            "内置浏览器",
+            "桌面浏览器（辅助）",
+            "手机端网页操作请在「模拟器操作台」里的 Android 浏览器完成；本页仅用于桌面侧代理链路验证。"
             "每个标签页 = 独立进程 + 独立网关 + 独立代理租约；每打开一个新网址就换一个出口 IP，"
             "同一页面的所有资源共用该出口，代理不可用时直接阻断、绝不直连。",
         ))

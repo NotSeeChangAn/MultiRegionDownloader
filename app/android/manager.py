@@ -21,6 +21,7 @@ from typing import Any, Callable
 from app.android import sdk as sdk_mod
 from app.android.avd import AvdError, AvdManager, AvdSpec
 from app.android.emulator import EmulatorError, EmulatorOptions, EmulatorProcess, HOST_GATEWAY
+from app.android.netlock import MODE_LOCK, MODE_PROXY_ONLY, AndroidNetLock
 from app.devices.adb import AdbClient, AdbError
 from app.utils.helpers import now_iso, safe_filename
 
@@ -76,6 +77,80 @@ class VirtualDeviceManager:
         self._lock = threading.RLock()
         self.adb = adb or AdbClient()
         self._port_used: set[int] = set()
+        self._netlock = AndroidNetLock(self.adb, repo)
+        self._stop_event = threading.Event()
+        self._watchdog: threading.Thread | None = None
+        self._last_deep_check: dict[int, float] = {}
+        self._start_watchdog()
+
+    # ------------------------------------------------------------ 网络锁定
+    @property
+    def netlock(self) -> AndroidNetLock:
+        # SDK 刷新会替换 adb 实例，这里跟着走，避免拿着旧路径
+        if self._netlock.adb is not self.adb:
+            self._netlock = AndroidNetLock(self.adb, self.repo)
+        return self._netlock
+
+    def _net_mode_setting(self) -> str:
+        return (self.repo.get_setting("device_net_mode", "netlock") or "netlock").strip().lower()
+
+    def _start_watchdog(self) -> None:
+        interval = max(5, int(self.repo.get_setting("device_watchdog_sec", 20) or 20))
+        self._watchdog = threading.Thread(target=self._watchdog_loop, args=(interval,),
+                                          name="android-net-watchdog", daemon=True)
+        self._watchdog.start()
+
+    def _watchdog_loop(self, interval: int) -> None:
+        """看护每台设备的租约与网关：失效立即阻断，绝不自动直连、绝不自动换节点。"""
+        deep_every = max(60, int(self.repo.get_setting("device_probe_interval_min", 10) or 10) * 60)
+        while not self._stop_event.wait(interval):
+            try:
+                self._watchdog_once(deep_every)
+            except Exception:  # noqa: BLE001
+                logger.exception("设备网络看护异常")
+
+    def _watchdog_once(self, deep_every: int) -> None:
+        now = time.time()
+        for device_id, runtime in list(self._runtime.items()):
+            lease = runtime.get("lease")
+            gateway = runtime.get("gateway")
+            if gateway is None:
+                continue
+            lease_id = getattr(lease, "id", None)
+            lease_row = self.repo.get_lease(lease_id) if lease_id else None
+            if not lease_row or lease_row.get("state") != "active":
+                if gateway.suspended is None:
+                    reason = "代理租约已失效（" + (lease_row.get("state") if lease_row else "不存在") + "）"
+                    gateway.suspend(reason)
+                    self._event(device_id, "block", "blocked", reason, lease_id)
+                    self._store_net_status(device_id, {
+                        "verdict": "blocked", "verdict_text": reason, "checked_at": now_iso()})
+                continue
+            if gateway.suspended is not None:
+                continue
+            if now - self._last_deep_check.get(device_id, 0) >= deep_every:
+                self._last_deep_check[device_id] = now
+                try:
+                    self.verify_network(device_id, record=True)
+                except Exception:  # noqa: BLE001
+                    logger.debug("周期复检失败", exc_info=True)
+
+    def _event(self, device_id: int, event: str, verdict: str = "", detail: str = "",
+               lease_id: str | None = None) -> None:
+        try:
+            self.repo.add_net_event(device_id, event, verdict, detail, lease_id)
+        except Exception:  # noqa: BLE001
+            logger.debug("写设备网络事件失败", exc_info=True)
+
+    def _store_net_status(self, device_id: int, status: dict[str, Any]) -> None:
+        import json as _json
+
+        try:
+            self.repo.update_virtual_device(
+                device_id, net_status_json=_json.dumps(status, ensure_ascii=False),
+                net_checked_at=status.get("checked_at") or now_iso())
+        except Exception:  # noqa: BLE001
+            logger.debug("保存设备网络状态失败", exc_info=True)
 
     # ------------------------------------------------------------ SDK / ADB
     def sdk(self, refresh: bool = False) -> sdk_mod.SdkInfo:
@@ -218,6 +293,7 @@ class VirtualDeviceManager:
         gateway = None
         lease = None
         emulator: EmulatorProcess | None = None
+        net_mode = MODE_PROXY_ONLY
         try:
             port = self._pick_port()
             serial = f"emulator-{port}"
@@ -227,14 +303,14 @@ class VirtualDeviceManager:
                                         protocols=("http", "https", "socks5"))
             gateway.switch_lease(lease.id, lease.proxy_url, node_id=lease.node_id,
                                  exit_ip=lease.exit_ip)
-            proxy_url = f"http://{HOST_GATEWAY}:{gateway.port}"
-            report(f"代理已就绪：{lease.exit_ip or '?'}（网关 :{gateway.port}）")
-            emulate = EmulatorProcess(
+            report(f"代理租约已就绪：{lease.exit_ip or '待验证'}（网关 :{gateway.port}）")
+            # 代理地址留给 reverse 建立之后再写进设备：先设置会指向一个还不通的端口
+            emulator = EmulatorProcess(
                 info,
                 EmulatorOptions(name=row.get("avd_name") or row.get("name"),
                                 port=port, ram_mb=ram_mb, cores=cores,
                                 gpu=(profile.get("gpu_mode") or "swiftshader_indirect"),
-                                http_proxy=proxy_url, headless=True),
+                                http_proxy="", headless=True),
                 self.avd_home, log_path=str(self.log_dir / f"{serial}.log"), adb=self.adb,
             )
             emulator.start()
@@ -242,21 +318,60 @@ class VirtualDeviceManager:
             boot_timeout = int(timeout or self.repo.get_setting("device_boot_timeout_sec", 180) or 180)
             if not emulator.wait_boot(boot_timeout, progress=report):
                 raise DeviceError("等待设备开机超时：" + emulator.log_tail(8))
+            serial = emulator.options.serial
+
+            # 1) 端口映射：guest 127.0.0.1:<port> → 宿主机 EXE 网关（127.0.0.1 不是宿主机，必须 reverse）
+            if not self.netlock.ensure_reverse(serial, gateway.port):
+                raise DeviceError("adb reverse 建立失败：设备无法访问宿主网关；已中止启动，不使用直连兜底")
+            report(f"端口映射已建立：设备 127.0.0.1:{gateway.port} → 宿主网关")
+
+            # 2) 网络层锁定（fail-closed）：只放行回环，其余一律拒绝
+            locked = 0
+            if self._net_mode_setting() == MODE_LOCK:
+                if not self.netlock.ensure_root(serial):
+                    self._event(device_id, "lock", "blocked",
+                                "镜像不支持 adb root，网络层锁定不可用，降级为系统代理模式")
+                    report("警告：该镜像无法 root，仅系统代理（可能被部分 App 绕过）")
+                else:
+                    lock_info = self.netlock.apply_lock(serial, gateway.port)
+                    if lock_info.get("ok"):
+                        net_mode, locked = MODE_LOCK, 1
+                        report("设备网络已锁定：非代理流量一律拒绝" +
+                               ("（含 IPv6）" if lock_info.get("ipv6") else "（IPv6 规则未生效，需复核）"))
+                        self._event(device_id, "lock", "ok", f"{lock_info.get('detail')}", lease.id)
+                    else:
+                        self._event(device_id, "lock", "blocked",
+                                    "网络锁定未生效：" + str(lock_info.get("detail")), lease.id)
+                        report("警告：网络锁定未生效，降级为系统代理模式（不具备全设备保证）")
+
+            # 3) 系统代理指向 reverse 后的 loopback 端口
             report("系统已开机，正在配置设备代理…")
             self._configure_device(serial, gateway.port, profile)
             with self._lock:
                 self._runtime[device_id] = {"emulator": emulator, "gateway": gateway,
-                                            "lease": lease, "port": port, "serial": serial}
+                                            "lease": lease, "port": port, "serial": serial,
+                                            "net_mode": net_mode, "locked": locked}
                 self._port_used.add(port)
             self._set_state(device_id, "RUNNING", serial=serial, port=port,
                             gateway_port=gateway.port, lease_id=lease.id,
-                            http_proxy_url=proxy_url, last_error=None)
-            probe = self.probe_egress(device_id)
-            report("设备已就绪；出口验证：" + probe.get("verdict_text", "未知"))
+                            http_proxy_url=f"http://127.0.0.1:{gateway.port}",
+                            net_mode=net_mode, net_locked=locked,
+                            lease_bound_at=now_iso(), last_error=None)
+            self._last_deep_check[device_id] = time.time()
+            verify = self.verify_network(device_id, record=True)
+            report("设备已就绪；网络验证：" + str(verify.get("verdict_text", "未知")))
             return self.device(device_id)
         except Exception as exc:  # noqa: BLE001
             logger.exception("设备启动失败")
             if emulator:
+                try:
+                    serial = emulator.options.serial
+                    if emulator.running:
+                        self.netlock.clear_proxy(serial)
+                        self.netlock.remove_lock(serial)
+                        self.netlock.remove_reverse(serial, gateway.port if gateway else 0)
+                except Exception:  # noqa: BLE001
+                    pass
                 try:
                     emulator.stop(15)
                 except Exception:  # noqa: BLE001
@@ -273,6 +388,8 @@ class VirtualDeviceManager:
                     pass
             with self._lock:
                 self._runtime.pop(device_id, None)
+            self._event(device_id, "error", "blocked", str(exc)[:500],
+                        lease.id if lease else None)
             self._set_state(device_id, "ERROR", last_error=str(exc)[:800])
             raise DeviceError(str(exc)) from exc
 
@@ -283,7 +400,8 @@ class VirtualDeviceManager:
 
         return LeaseGateway(owner_type="android", owner_id=str(device_id),
                             deny_ports=_deny_ports(self.repo),
-                            max_conns=int(self.repo.get_setting("gateway_max_conns", 512) or 512))
+                            max_conns=int(self.repo.get_setting("gateway_max_conns", 512) or 512),
+                            audit=self.audit)
 
     def _pick_port(self) -> int:
         used = set(self._port_used)
@@ -296,12 +414,8 @@ class VirtualDeviceManager:
         raise DeviceError("没有可用的模拟器端口（5554-5678）")
 
     def _configure_device(self, serial: str, gateway_port: int, profile: dict) -> None:
-        proxy = f"{HOST_GATEWAY}:{int(gateway_port)}"
         try:
-            self.adb.put_global(serial, "http_proxy", proxy)
-            self.adb.put_global(serial, "global_http_proxy_host", HOST_GATEWAY)
-            self.adb.put_global(serial, "global_http_proxy_port", str(int(gateway_port)))
-            self.adb.shell(serial, "settings", "put", "global", "private_dns_mode", "off", timeout=15)
+            self.netlock.apply_proxy(serial, gateway_port)
             locale = (profile.get("locale") or "zh-CN").replace("-", "_")
             self.adb.shell(serial, "setprop", "persist.sys.locale", locale, timeout=10)
             tz = profile.get("timezone") or "Asia/Shanghai"
@@ -321,13 +435,22 @@ class VirtualDeviceManager:
             self._set_state(device_id, "STOPPING")
         emulator: EmulatorProcess | None = runtime.get("emulator")
         serial = runtime.get("serial") or row.get("serial") or ""
+        gateway_obj = runtime.get("gateway")
+        gateway_port = int(runtime.get("gateway_port") or (getattr(gateway_obj, "port", 0) or 0))
         if emulator:
-            try:
-                if serial:
-                    self.adb.put_global(serial, "http_proxy", ":0")
-            except AdbError:
-                pass
+            if serial:
+                # 先撤掉锁定与代理，再关机，避免设备带着"断网规则"留在下次启动
+                try:
+                    self.netlock.clear_proxy(serial)
+                    self.netlock.remove_lock(serial)
+                    if gateway_port:
+                        self.netlock.remove_reverse(serial, gateway_port)
+                except Exception:  # noqa: BLE001
+                    logger.debug("清理设备网络规则失败", exc_info=True)
             emulator.stop(30)
+        self._event(device_id, "stop", "ok",
+                    f"停止并释放租约（模式 {runtime.get('net_mode') or '-'}）",
+                    str(getattr(runtime.get("lease"), "id", "") or "") or None)
         gateway = runtime.get("gateway")
         if gateway:
             try:
@@ -440,70 +563,217 @@ class VirtualDeviceManager:
         return self.adb.pull(serial, remote, local)
 
     # ------------------------------------------------------------ 出口取证
-    def probe_egress(self, device_id: int) -> dict[str, Any]:
-        """从设备内部实际访问出口查询端点，拿到设备视角的公网 IP。
+    def _echo_url(self) -> str:
+        from app.geoip.echo import build_endpoints
 
-        Android shell 的 wget/curl 不读取系统 HTTP 代理，所以这个结果反映的是
-        "设备数据面真实出口"：等于租约出口 IP 说明代理在数据面生效；
-        等于宿主机直连 IP 则说明存在绕过（系统代理没兜住），必须如实标红。
+        endpoints = build_endpoints(self.repo.get_setting("echo_endpoints", "") or None) or []
+        urls = [entry[1] for entry in endpoints if entry[1].startswith("http")]
+        return urls[0] if urls else "http://api.ipify.org"
+
+    def probe_egress(self, device_id: int, deep: bool = True) -> dict[str, Any]:
+        """设备数据面取证（不是"看配置"，而是在设备里真发请求）。
+
+        两条证据缺一不可：
+        - 走代理路径：能取到出口 IP，且等于租约出口；
+        - 不走代理路径：必须拿不到任何出口（锁定生效），否则说明存在直连绕过。
         """
         result: dict[str, Any] = {"ok": False, "ip": "", "method": "", "verdict": "unknown",
-                                  "verdict_text": "未验证", "at": now_iso()}
+                                  "verdict_text": "未验证", "checked_at": now_iso()}
         try:
             serial = self.serial_of(device_id)
         except DeviceError as exc:
             result["error"] = str(exc)
             return result
-        from app.geoip.echo import build_endpoints, parse_ip
-
-        endpoints = build_endpoints(self.repo.get_setting("echo_endpoints", "") or None) or []
-        urls = [entry[1] for entry in endpoints if entry[1].startswith("http")]
-        ip = ""
-        method = ""
-        for url in urls[:3]:
-            for cmd in (["wget", "-q", "-O", "-", "--timeout=8", url],
-                        ["curl", "-s", "--max-time", "8", url]):
-                try:
-                    text = self.adb.shell(serial, *cmd, timeout=25)
-                except AdbError:
-                    continue
-                found, _ver = parse_ip(text)
-                if found:
-                    ip = found
-                    method = f"{cmd[0]} {url}"
-                    break
-            if ip:
-                break
-        if not ip:
-            result["error"] = "设备内未取得出口 IP（可能缺少 wget/curl 或无网络）"
-            result["verdict_text"] = "无法验证（不是安全通过）"
-            return result
-        result.update(ok=True, ip=ip, method=method)
         row = self.device(device_id)
-        lease_ip = ""
-        if row.get("lease_id"):
-            lease_row = self.repo.get_lease(row["lease_id"]) or {}
-            lease_ip = lease_row.get("exit_ip") or ""
-        host_ip = ""
-        try:
-            from app.geoip.echo import get_direct_public_ip
+        lease_row = self.repo.get_lease(row.get("lease_id")) if row.get("lease_id") else None
+        lease_ip = (lease_row or {}).get("exit_ip") or ""
+        port = int(row.get("gateway_port") or 0)
 
-            host_ip = get_direct_public_ip(timeout=6) or ""
-        except Exception:  # noqa: BLE001
-            host_ip = ""
-        if lease_ip and ip == lease_ip:
-            result.update(verdict="ok", verdict_text=f"数据面出口 = 租约出口 {ip}")
-        elif host_ip and ip == host_ip:
+        proxied = self.netlock.verify_proxy_egress(serial, port, self._echo_url()) if port else {
+            "ok": False, "detail": "没有网关端口"}
+        direct = self.netlock.verify_direct_blocked(serial) if deep else {"direct_blocked": None}
+        result.update({
+            "proxy_ip": proxied.get("ip") or "",
+            "proxy_method": proxied.get("method") or "",
+            "proxy_error": "" if proxied.get("ok") else proxied.get("detail", ""),
+            "direct_blocked": direct.get("direct_blocked"),
+            "direct_detail": direct.get("detail", ""),
+            "reachable_hosts": direct.get("reachable_hosts", []),
+            "dns_blocked": direct.get("dns_blocked"),
+            "net_mode": row.get("net_mode") or "",
+        })
+        ip = result["proxy_ip"]
+        if direct.get("direct_blocked") is False:
             result.update(verdict="leak",
-                          verdict_text=f"检测到绕过：设备数据面出口是本机直连 {ip}，系统代理未覆盖全部流量")
-        else:
+                          verdict_text="检测到直连出口：" + "、".join(direct.get("reachable_hosts") or []) +
+                                       "；设备并非全流量受控")
+        elif ip and lease_ip and ip == lease_ip:
+            if direct.get("direct_blocked"):
+                result.update(ok=True, verdict="ok",
+                              verdict_text=f"代理出口与租约一致（{ip}），直连已被阻断")
+            else:
+                result.update(ok=True, verdict="proxy_ok",
+                              verdict_text=f"代理出口与租约一致（{ip}），直连阻断未验证")
+        elif ip and lease_ip and ip != lease_ip:
             result.update(verdict="mismatch",
-                          verdict_text=f"出口 {ip} 与租约 {lease_ip or '?'} / 本机 {host_ip or '?'} 均不一致，需人工确认")
+                          verdict_text=f"设备代理出口 {ip} 与租约记录 {lease_ip} 不一致")
+        elif not ip and direct.get("direct_blocked"):
+            result.update(verdict="blocked",
+                          verdict_text="设备当前无法出网（代理路径不可用，直连已阻断），符合失败即断开")
+        else:
+            result.update(verdict="unknown",
+                          verdict_text="无法确认：" + (result["proxy_error"] or direct.get("detail") or "证据不足"))
         try:
-            self.repo.update_virtual_device(device_id, last_probe_json=json.dumps(result, ensure_ascii=False))
+            self.repo.update_virtual_device(device_id,
+                                            last_probe_json=json.dumps(result, ensure_ascii=False))
         except Exception:  # noqa: BLE001
             pass
         return result
+
+    def verify_network(self, device_id: int, record: bool = False) -> dict[str, Any]:
+        """完整网络结论：设备内取证 + NetGuard 策略 + 锁定证据。"""
+        from app.netguard.policy import LEVEL_BLOCKED, LEVEL_SAFE, LEVEL_WARNING, Verdict
+
+        probe = self.probe_egress(device_id)
+        row = self.device(device_id)
+        verdict = Verdict(scope=f"Android 设备 {row.get('name')}")
+        mode = row.get("net_mode") or ""
+        locked = int(row.get("net_locked") or 0)
+        if mode == MODE_LOCK and locked:
+            verdict.add("lock", "网络层锁定", LEVEL_SAFE,
+                        "设备内 OUTPUT 白名单已生效：非代理流量（含 UDP/DNS/IPv6）一律拒绝")
+        elif mode:
+            verdict.add("lock", "网络层锁定", LEVEL_WARNING,
+                        "仅系统 HTTP 代理，部分 App/协议可绕过；无全设备保证")
+        else:
+            verdict.add("lock", "网络层锁定", LEVEL_WARNING, "设备未启动或无网络模式记录")
+        if row.get("lease_id") and (self.repo.get_lease(row["lease_id"]) or {}).get("state") == "active":
+            verdict.add("lease", "代理租约", LEVEL_SAFE, str(row["lease_id"]))
+        else:
+            verdict.add("lease", "代理租约", LEVEL_BLOCKED, "没有有效租约")
+        pv = probe.get("verdict")
+        if pv == "ok":
+            verdict.add("dataplane", "设备数据面", LEVEL_SAFE, probe.get("verdict_text", ""))
+        elif pv in ("leak", "mismatch"):
+            verdict.add("dataplane", "设备数据面", LEVEL_BLOCKED, probe.get("verdict_text", ""))
+        elif pv == "blocked":
+            verdict.add("dataplane", "设备数据面", LEVEL_BLOCKED, probe.get("verdict_text", ""))
+        else:
+            verdict.add("dataplane", "设备数据面", LEVEL_WARNING, probe.get("verdict_text", ""))
+        verdict.add("coverage", "流量覆盖范围", LEVEL_SAFE if probe.get("direct_blocked") else LEVEL_WARNING,
+                    "HTTP(S) 走代理；其他协议被拒绝（不做透明转发），不存在直连兜底"
+                    if probe.get("direct_blocked") else "尚未证明其他协议会被阻断")
+        verdict.exit_ip = probe.get("proxy_ip", "")
+        verdict.finalize()
+        status = {
+            "verdict": verdict.level, "verdict_text": verdict.level_text,
+            "summary": verdict.summary(), "checked_at": verdict.checked_at,
+            "probe": probe, "findings": [f.to_dict() for f in verdict.findings],
+            "mode": mode, "locked": locked,
+        }
+        self._store_net_status(device_id, status)
+        if record:
+            self._event(device_id, "verify", probe.get("verdict", "unknown"),
+                        probe.get("verdict_text", ""), row.get("lease_id"))
+        return status
+
+    # ------------------------------------------------------------ 代理分配 / 阻断
+    def network_status(self, device_id: int) -> dict[str, Any]:
+        row = self.device(device_id)
+        runtime = self._runtime.get(device_id) or {}
+        gateway = runtime.get("gateway")
+        stats = gateway.stats() if gateway else None
+        status: dict[str, Any] = {
+            "device_id": device_id, "name": row.get("name"),
+            "state": row.get("state"), "net_mode": row.get("net_mode"),
+            "net_locked": bool(row.get("net_locked")), "lease_id": row.get("lease_id"),
+            "gateway_port": row.get("gateway_port"),
+            "http_proxy_url": row.get("http_proxy_url"),
+            "suspended": getattr(gateway, "suspended", None) if gateway else None,
+            "checked_at": row.get("net_checked_at"),
+            "last_probe": None, "verdict": "unknown", "verdict_text": "未验证",
+        }
+        if row.get("last_probe_json"):
+            try:
+                status["last_probe"] = json.loads(row["last_probe_json"])
+            except (TypeError, ValueError):
+                pass
+        if row.get("net_status_json"):
+            try:
+                saved = json.loads(row["net_status_json"])
+                status["verdict"] = saved.get("verdict", "unknown")
+                status["verdict_text"] = saved.get("verdict_text", "")
+                status["summary"] = saved.get("summary", "")
+            except (TypeError, ValueError):
+                pass
+        if stats:
+            status["gateway"] = {
+                "accepted": stats.accepted, "denied": stats.denied, "failed": stats.failed,
+                "active": stats.active, "bytes_up": stats.bytes_up, "bytes_down": stats.bytes_down,
+                "generation": stats.generation, "suspended": stats.suspended,
+            }
+        return status
+
+    def rotate_proxy(self, device_id: int, verify: bool = True) -> dict[str, Any]:
+        """换一个代理出口：只影响这一台设备，不影响其他设备与下载任务。"""
+        runtime = self._runtime.get(device_id)
+        if not runtime or runtime.get("gateway") is None:
+            raise DeviceError("设备未运行，不能更换代理")
+        gateway = runtime["gateway"]
+        old = runtime.get("lease")
+        row = self.device(device_id)
+        exclude_nodes: tuple[int, ...] = ()
+        exclude_ips: tuple[str, ...] = ()
+        if old:
+            if getattr(old, "node_id", None):
+                exclude_nodes = (int(old.node_id),)
+            if getattr(old, "exit_ip", None):
+                exclude_ips = (str(old.exit_ip),)
+        if row.get("lease_id"):
+            try:
+                self.leases.release(row["lease_id"], state="released")
+            except Exception:  # noqa: BLE001
+                logger.debug("释放旧租约失败", exc_info=True)
+        gateway.suspend("正在更换代理")
+        lease = self.leases.acquire("android", str(device_id), protocols=("http", "https", "socks5"),
+                                    exclude_node_ids=exclude_nodes or (),
+                                    exclude_exit_ips=exclude_ips or ())
+        gateway.switch_lease(lease.id, lease.proxy_url, node_id=lease.node_id, exit_ip=lease.exit_ip)
+        runtime["lease"] = lease
+        self.repo.update_virtual_device(device_id, lease_id=lease.id, lease_bound_at=now_iso(),
+                                        http_proxy_url=f"http://127.0.0.1:{gateway.port}")
+        self._event(device_id, "lease", "ok", f"更换代理：{lease.exit_ip or '待验证'}", lease.id)
+        if verify:
+            status = self.verify_network(device_id, record=True)
+            return {"lease_id": lease.id, "exit_ip": lease.exit_ip, "status": status}
+        return {"lease_id": lease.id, "exit_ip": lease.exit_ip, "status": None}
+
+    def block_device(self, device_id: int, reason: str = "用户手动阻断") -> None:
+        runtime = self._runtime.get(device_id)
+        if not runtime or runtime.get("gateway") is None:
+            raise DeviceError("设备未运行")
+        runtime["gateway"].suspend(reason)
+        self._event(device_id, "block", "blocked", reason, self.device(device_id).get("lease_id"))
+        self._store_net_status(device_id, {"verdict": "blocked", "verdict_text": reason,
+                                           "checked_at": now_iso()})
+
+    def resume_device(self, device_id: int) -> dict[str, Any]:
+        """恢复前必须重新验证出口；验证不过就不恢复。"""
+        runtime = self._runtime.get(device_id)
+        if not runtime or runtime.get("gateway") is None:
+            raise DeviceError("设备未运行")
+        row = self.device(device_id)
+        lease_row = self.repo.get_lease(row.get("lease_id")) if row.get("lease_id") else None
+        if not lease_row or lease_row.get("state") != "active":
+            raise DeviceError("租约已失效，不能直接恢复；请先更换代理")
+        runtime["gateway"].resume()
+        status = self.verify_network(device_id, record=True)
+        if status.get("probe", {}).get("verdict") == "ok":
+            self._event(device_id, "resume", status.get("verdict", ""), "已验证后恢复", row.get("lease_id"))
+            return status
+        runtime["gateway"].suspend("恢复后验证未通过")
+        self._event(device_id, "block", "blocked", "恢复后验证未通过，已再次阻断", row.get("lease_id"))
+        raise DeviceError("恢复失败：出口验证未通过（" + str(status.get("verdict_text")) + "）")
 
     # ------------------------------------------------------------ 收尾
     def reconcile(self) -> int:
@@ -518,6 +788,9 @@ class VirtualDeviceManager:
         return fixed
 
     def shutdown(self) -> None:
+        self._stop_event.set()
+        if self._watchdog is not None and self._watchdog.is_alive():
+            self._watchdog.join(timeout=3)
         for device_id in list(self._runtime):
             try:
                 self.stop(device_id)

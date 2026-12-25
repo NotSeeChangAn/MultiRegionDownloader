@@ -34,8 +34,13 @@ def main() -> int:
     check("未绑定代理直接阻断", v.level == LEVEL_BLOCKED, v.summary().splitlines()[0])
     check("明确提示系统代理可被绕过",
           any(f.key == "mode" and f.level == LEVEL_WARNING for f in v.findings))
-    check("全设备覆盖标记为无法确认",
-          any(f.key == "coverage" and f.level == LEVEL_UNKNOWN for f in v.findings))
+    check("仅系统代理时覆盖范围标记为有风险",
+          any(f.key == "coverage" and f.level == LEVEL_WARNING for f in v.findings))
+    v_lock = guard.assess_android({"name": "MR_L", "id": 9, "net_mode": "netlock",
+                                   "net_locked": 1, "http_proxy_url": "http://127.0.0.1:45001",
+                                   "lease_id": "L1"})
+    check("锁定模式下覆盖范围标记为通过",
+          any(f.key == "coverage" and f.level == LEVEL_SAFE for f in v_lock.findings))
 
     v2 = guard.assess_android(
         {"name": "MR_02", "id": 2, "http_proxy_url": "http://10.0.2.2:45678",

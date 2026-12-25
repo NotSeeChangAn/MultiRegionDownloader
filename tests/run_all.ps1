@@ -24,7 +24,9 @@ $tests = @(
     "tests\test_browser_flow.py",
     "tests\test_download_lease.py",
     "tests\test_android_modules.py",
-    "tests\test_netguard_policy.py"
+    "tests\test_netguard_policy.py",
+    "tests\test_android_netlock.py",
+    "tests\test_device_guard.py"
 )
 if ($WithGui) { $tests += "tests\smoke_gui.py" }
 

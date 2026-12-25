@@ -145,6 +145,8 @@ class Database:
         else:
             # 已经是 v3：仍然幂等补齐后加的列（不依赖 user_version）
             self._apply_column_additions(conn)
+        if version < 4:
+            self._migrate_v4(conn)
         conn.commit()
 
     def _apply_column_additions(self, conn: sqlite3.Connection) -> None:
@@ -198,6 +200,27 @@ class Database:
             raise
         else:
             logger.info("数据库已迁移到 v3（迁移前备份：%s）", backup_path)
+
+    # ------------------------------------------------------------ v4 迁移
+    def _migrate_v4(self, conn: sqlite3.Connection) -> None:
+        """v3 → v4：设备网络锁定字段与设备网络事件表（只增不改）。"""
+        from app.database.schema_v3 import SCHEMA_V4_SQL
+
+        try:
+            conn.execute("SAVEPOINT migrate_v4")
+            for statement in _split_sql(SCHEMA_V4_SQL):
+                conn.execute(statement)
+            self._apply_column_additions(conn)
+            conn.execute("PRAGMA user_version=4")
+        except Exception:
+            conn.execute("ROLLBACK TO migrate_v4")
+            conn.execute("RELEASE migrate_v4")
+            logger.exception("v4 迁移失败，已回滚（仅新增结构，不影响旧数据）")
+            raise
+        else:
+            conn.execute("RELEASE migrate_v4")
+            conn.commit()
+            logger.info("数据库已迁移到 v4（设备网络事件）")
 
     def _backup_before_v3(self) -> Path | None:
         """迁移前备份；空库（无业务数据）不备份，避免制造无意义文件。"""
