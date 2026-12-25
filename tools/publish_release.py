@@ -78,7 +78,9 @@ def main() -> int:
         raise SystemExit("release\\ 下没有可上传的资产，请先运行 tools\\package_release.py")
 
     token = read_token()
-    client = httpx.Client(headers=headers(token), timeout=120.0, follow_redirects=True)
+    # 大文件走直连更稳；需要代理时设 GH_PROXY（如 http://127.0.0.1:10808）
+    proxy = os.environ.get("GH_PROXY", "").strip() or None
+    client = httpx.Client(headers=headers(token), timeout=None, follow_redirects=True, proxy=proxy)
 
     # 1) 复用或创建 Release
     response = client.get(f"{API}/repos/{OWNER}/{REPO}/releases/tags/{tag}")
@@ -105,11 +107,13 @@ def main() -> int:
             client.delete(f"{API}/repos/{OWNER}/{REPO}/releases/assets/{existing[asset.name]}").raise_for_status()
             print(f"[删除旧资产] {asset.name}")
         upload_url = f"https://uploads.github.com/repos/{OWNER}/{REPO}/releases/{release_id}/assets"
+        # 流式上传，避免把上百 MB 读进内存、也更容易在慢链路上保持连接
         with open(asset, "rb") as handle:
             resp = client.post(upload_url, params={"name": asset.name},
-                               content=handle.read(),
+                               content=handle,
                                headers={"Content-Type": "application/zip"
-                                        if asset.suffix == ".zip" else "text/plain"})
+                                        if asset.suffix == ".zip" else "text/plain",
+                                        "Content-Length": str(asset.stat().st_size)})
         if resp.status_code >= 400:
             raise SystemExit(f"上传 {asset.name} 失败：{resp.status_code} {resp.text[:300]}")
         info = resp.json()
